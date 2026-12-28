@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to **AwA.Bloub** (`AwAUI.Bloub.Core` and `AwAUI.Bloub`) will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.1] - 2026-12-28
+
+### Fixed
+- **HiDPI / Retina Sharpness**: Passed `DrawingSurfacePaintContext.Scale` (device pixel ratio) into `PlushMaterialRenderer`, `StickerMaterialRenderer`, and `MatrixMaterialRenderer`, scaling material render buffers to native physical pixels instead of CSS pixels.
+- **Browser / NetWasm Clarity**: Removed the overly aggressive `0.85x / 192px` browser resolution cap and introduced DPR-aware per-material caps (`360px` browser / `480px` desktop for `Plush`; `448px` browser / `560px` desktop for `Sticker` and `Matrix`), eliminating blurry upscaling on Retina displays.
+- **Plush Fur Mipmap Sharpness**: Switched `PlushMaterialRenderer` coat and relief mipmap level selection from `MathF.Round` to `MathF.Floor`, preserving full 512×512 coat fiber detail at mid-to-high display sizes.
+- **NetWasm Playground Entry Path**: Fixed `samples/AwA.Bloub.Playground.NetWasm/wwwroot/main.mjs` to import `./browser/AwA.Bloub.Playground.NetWasm.mjs` matching the `NetWasm.Sdk` publish layout.
+
+### Documentation
+- Added comprehensive English (`README.md`) and Simplified Chinese (`README.zh-CN.md`) documentation, live NetWasm Playground links (`https://awaui.com/bloub`), and `CHANGELOG.md`.
+
+## [0.1.0] - 2026-12-28
+
+### Added
+- **Headless Engine (`AwAUI.Bloub.Core`)**: Full pure-C# port of `meowsora/bloub` with `BloubEngine.Create`, `AvatarSampler`, `PlaybackEngine`, `VoiceEnvelope`, and `SpeechTracker`.
+- **Built-in Catalog**: 14 SVG cubic Bézier shapes, 11 theme-aware light/dark colors, 9 expressions, 4 camera views with optical sizing, 6 continuous states (`Idle`, `Listen`, `Think`, `Work`, `Speak`, `Sleep`), and 10 one-shot gestures (`Nod`, `Shake`, `Tilt`, `Glance`, `Startle`, `Hop`, `Laugh`, `Wink`, `Peek`, `Stretch`).
+- **AwAUI Component & Renderers (`AwAUI.Bloub`)**: `<BloubBot>` component with shared lockstep `BloubScheduler`, zero-DOM-rebuild `DrawingSurface` loop, pointer gaze tracking, and AOT/Trimmable pure-managed renderers for `Flat`, `Plush` (with interactive fur combing & pressing), holographic `Sticker`, LED `Matrix`, and custom materials.
+- **Browser / NetWasm Support**: Browser-safe sequential fallback (`ShaderMath.ParallelFor`) for single-threaded WebAssembly runtimes and standalone `AwA.Bloub.Playground.NetWasm` sample.
+- **NuGet Trusted Publishing**: Automated OIDC release workflow in `.github/workflows/publish.yml`.
+
+[0.1.1]: https://github.com/AwAUI/AwA.Bloub/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/AwAUI/AwA.Bloub/releases/tag/v0.1.0
