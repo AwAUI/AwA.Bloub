@@ -855,7 +855,7 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
             aspectX, aspectY, timeF, darkPress, shadowX, shadowY, shadowScale, shadowOp,
             lightOffX, lightOffY, compact * NapCoverage,
             optOcc, optBody, optSheen, optRim, optFiber, oneMinusCompact, coatMip, reliefMip, hasContact);
-        Parallel.For(0, bufSize, iy => RenderCoatRow(iy, in coatCtx));
+        ShaderMath.ParallelFor(0, bufSize, iy => RenderCoatRow(iy, in coatCtx));
 
         // PASS 2: Parallel live guard-hair evaluation + Y-band parallel unsafe rasterization
         if (pixels > MinDetail)
@@ -884,13 +884,13 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
                     invPixel, halfSize, localPixel * PixelPad, MathF.Min(sx, sy) * invPixel,
                     tx, ty, sx, sy, cos, sin, aspectX, aspectY, timeF,
                     optOcc, optBody, optSheen, optRim, optFiber, oneMinusCompact, hasContact);
-                Parallel.For(0, count, i => EvalGuardStrand(i, in evalCtx));
+                ShaderMath.ParallelFor(0, count, i => EvalGuardStrand(i, in evalCtx));
 
                 int bandH = (bufSize + YBands - 1) / YBands;
                 var segs = _guardSegs;
                 var yBounds = _segYBounds;
                 int total = _guardSegCount;
-                Parallel.For(0, YBands, band => RasterizeGuardBand(band, bandH, bufSize, total, baseAddr, rowBytes, segs, yBounds));
+                ShaderMath.ParallelFor(0, YBands, band => RasterizeGuardBand(band, bandH, bufSize, total, baseAddr, rowBytes, segs, yBounds));
             }
         }
 
@@ -1003,7 +1003,7 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
                 fb00, fb01, fb10, fb11, arcX, arcY, arcZ, arcW,
                 (float)eye.X, (float)eye.Y, e == 0 ? 13.71f : 79.17f, e == 0 ? 37.83f : 11.59f,
                 uvScaleX, uvScaleY, grainDetail, MathF.Min(poseZ, poseW));
-            Parallel.For(sMinY, sMaxY + 1, iy => RenderFeltEyeRow(iy, in eyeCtx));
+            ShaderMath.ParallelFor(sMinY, sMaxY + 1, iy => RenderFeltEyeRow(iy, in eyeCtx));
         }
     }
 

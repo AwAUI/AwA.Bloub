@@ -536,7 +536,7 @@ internal sealed unsafe class StickerMaterialRenderer : IDisposable
             dotFootprint * ShaderMath.AaWidth,
             starGap, starGap + ShaderMath.AaWidth * localPixel);
 
-        Parallel.For(0, bufSize, iy => RenderRow(iy, in ctx));
+        ShaderMath.ParallelFor(0, bufSize, iy => RenderRow(iy, in ctx));
 
         _bitmap.Invalidate();
         float x0 = bounds.X + (bounds.Width - drawSide) * 0.5f;

@@ -20,12 +20,20 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile Condition="'$(PackageReadmeFile)' == ''">README.md</PackageReadmeFile>
+    <PackageOutputPath>$(RepoRoot)artifacts/packages</PackageOutputPath>
+    <IncludeSymbols Condition="'$(IncludeSymbols)' == ''">true</IncludeSymbols>
+    <SymbolPackageFormat Condition="'$(SymbolPackageFormat)' == ''">snupkg</SymbolPackageFormat>
     <RepositoryUrl>https://github.com/AwAUI/AwA.Bloub</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageProjectUrl>https://github.com/AwAUI/AwA.Bloub</PackageProjectUrl>
     <PackageTags>awaui;bloub;avatar;ai;agent;ui;components;csharp;dotnet;aot</PackageTags>
     <Copyright>Copyright (c) 2026 AwA.Bloub Contributors</Copyright>
   </PropertyGroup>
+
+  <ItemGroup Condition="'$(IsSrcProject)' == 'true' and '$(IsPackable)' != 'false'">
+    <None Include="$(RepoRoot)README.md" Pack="true" PackagePath="/" Visible="false" Condition="'$(PackageReadmeFile)' == 'README.md' and !Exists('$(MSBuildProjectDirectory)/README.md')" />
+  </ItemGroup>
 
   <PropertyGroup Condition="'$(IsTestProject)' == 'true'">
     <TargetFramework>net11.0</TargetFramework>

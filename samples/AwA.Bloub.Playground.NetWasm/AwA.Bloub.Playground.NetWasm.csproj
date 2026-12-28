@@ -1,0 +1,91 @@
+<Project Sdk="NetWasm.Sdk/0.18.1">
+  <!--
+    AwA.Bloub.Playground NetWasm browser host:
+    - Compiles AwA.Bloub + PlaygroundApp + AwAUI.Browser + AwAUI.Rhi.WebGL into a standalone WASM bundle via NetWasm.Sdk (net10.0-netwasm).
+    - Local run:  dotnet run -p:AwAUIRoot=/path/to/AwAUI/
+    - Production: dotnet publish -c Release
+  -->
+  <PropertyGroup>
+    <AwAUIRoot Condition="'$(AwAUIRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../../AwAUI'))/</AwAUIRoot>
+    <AwAUIRoot>$([MSBuild]::EnsureTrailingSlash('$(AwAUIRoot)'))</AwAUIRoot>
+    <TargetFramework>net10.0-netwasm</TargetFramework>
+    <_AwAUIJsStageDir>$([MSBuild]::EnsureTrailingSlash('$(BaseIntermediateOutputPath)'))$(Configuration)/$(TargetFramework)/netwasm-js/</_AwAUIJsStageDir>
+    <OutputType>JsModule</OutputType>
+    <RootNamespace>AwA.Bloub.Playground.NetWasm</RootNamespace>
+    <NetWasmJavaScriptHosts>page</NetWasmJavaScriptHosts>
+    <NetWasmTypeNames>None</NetWasmTypeNames>
+    <NetWasmOptimization Condition="'$(Configuration)' == 'Release' and '$(NetWasmOptimization)' == ''">O2</NetWasmOptimization>
+    <AwAUIUseMarkup>false</AwAUIUseMarkup>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <InvariantTimezone>true</InvariantTimezone>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <DefineConstants>$(DefineConstants);AWAUI_NETWASM</DefineConstants>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/AwA.Bloub/AwA.Bloub.csproj" />
+    <PackageReference Include="AwAUI.Platform" />
+    <PackageReference Include="AwAUI.Render" />
+    <PackageReference Include="AwAUI.Text" />
+    <PackageReference Include="AwAUI.UI" />
+  </ItemGroup>
+
+  <!-- Share PlaygroundApp.cs directly with Desktop sample -->
+  <ItemGroup>
+    <Compile Include="../AwA.Bloub.Playground/PlaygroundApp.cs" Link="PlaygroundApp.cs" />
+  </ItemGroup>
+
+  <!-- Reuse AwAUI.Browser and AwAUI.Rhi.WebGL sources with NetWasm Interop shims in Bridge/ -->
+  <ItemGroup>
+    <Compile Include="$(AwAUIRoot)src/Shared/Polyfills/HashCodeCompat.cs" Link="Shared/Polyfills/HashCodeCompat.cs" />
+    <Compile Include="$(AwAUIRoot)src/Browser/AwAUI.Browser/**/*.cs"
+             Exclude="$(AwAUIRoot)src/Browser/AwAUI.Browser/Interop/BrowserInterop.cs;$(AwAUIRoot)src/Browser/AwAUI.Browser/obj/**;$(AwAUIRoot)src/Browser/AwAUI.Browser/bin/**"
+             Link="Linked/AwAUI.Browser/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/**/*.cs"
+             Exclude="$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/Interop/WebGLInterop.cs;$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/obj/**;$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/bin/**"
+             Link="Linked/AwAUI.Rhi.WebGL/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- Embedded fallback font (WASM cannot enumerate OS fonts) -->
+  <ItemGroup>
+    <EmbeddedResource Include="$(AwAUIRoot)tests/TestFiles/Fonts/NotoSans-Regular.ttf"
+                      LogicalName="AwA.Bloub.Playground.NetWasm.NotoSans-Regular.ttf" />
+  </ItemGroup>
+
+  <!-- NetWasm static JS interop modules -->
+  <ItemGroup>
+    <NetWasmJavaScriptModule Include="wwwroot/netwasm-heap.mjs" Module="AwAUI.NetWasm" />
+    <NetWasmJavaScriptModule Include="$(_AwAUIJsStageDir)netwasm-browser.mjs" Module="AwAUI.Browser" />
+    <NetWasmJavaScriptModule Include="$(_AwAUIJsStageDir)netwasm-webgl.mjs" Module="AwAUI.Rhi.WebGL" />
+  </ItemGroup>
+
+  <Target Name="_StageAwAUIJsModules"
+          BeforeTargets="_NetWasmValidateJavaScriptItems;_NetWasmCollectReferencedJavaScriptModules;_NetWasmMergeJavaScriptModules"
+          Inputs="$(AwAUIRoot)src/Browser/AwAUI.Browser/wwwroot/awaui-browser.js;$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/wwwroot/awaui-webgl.js;wwwroot/netwasm-browser.mjs;wwwroot/netwasm-webgl.mjs"
+          Outputs="$(_AwAUIJsStageDir)awaui-browser.js;$(_AwAUIJsStageDir)awaui-webgl.js;$(_AwAUIJsStageDir)netwasm-browser.mjs;$(_AwAUIJsStageDir)netwasm-webgl.mjs">
+    <Error Condition="!Exists('$(AwAUIRoot)src/Browser/AwAUI.Browser/wwwroot/awaui-browser.js')"
+           Text="AwAUI.Browser JS glue not found at '$(AwAUIRoot)src/Browser/AwAUI.Browser/wwwroot/awaui-browser.js'. Clone AwAUI next to AwA.Bloub or pass -p:AwAUIRoot=/path/to/AwAUI/." />
+    <Error Condition="!Exists('$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/wwwroot/awaui-webgl.js')"
+           Text="AwAUI.Rhi.WebGL JS glue not found at '$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/wwwroot/awaui-webgl.js'. Clone AwAUI next to AwA.Bloub or pass -p:AwAUIRoot=/path/to/AwAUI/." />
+    <MakeDir Directories="$(_AwAUIJsStageDir)" />
+    <Copy SourceFiles="$(AwAUIRoot)src/Browser/AwAUI.Browser/wwwroot/awaui-browser.js"
+          DestinationFiles="$(_AwAUIJsStageDir)awaui-browser.js"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/wwwroot/awaui-webgl.js"
+          DestinationFiles="$(_AwAUIJsStageDir)awaui-webgl.js"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="wwwroot/netwasm-browser.mjs"
+          DestinationFiles="$(_AwAUIJsStageDir)netwasm-browser.mjs"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="wwwroot/netwasm-webgl.mjs"
+          DestinationFiles="$(_AwAUIJsStageDir)netwasm-webgl.mjs"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <ItemGroup>
+    <Content Include="wwwroot/index.html" Link="index.html" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="wwwroot/main.mjs" Link="main.mjs" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -394,7 +394,7 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
             BloubMath.Lerp(ShaderMath.AaWidth * localPixel, CellFilter * pitch, detail),
             (1f - detail) * MinStrokePx * localPixel);
 
-        Parallel.For(0, bufSize, iy => RenderRow(iy, in ctx));
+        ShaderMath.ParallelFor(0, bufSize, iy => RenderRow(iy, in ctx));
 
         _bitmap.Invalidate();
         float x0 = bounds.X + (bounds.Width - drawSide) * 0.5f;

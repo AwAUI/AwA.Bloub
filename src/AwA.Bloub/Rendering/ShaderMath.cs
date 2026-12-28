@@ -38,7 +38,7 @@ internal sealed class BodySdfCache
         MaxRadius = maxR;
 
         var sdf = new float[GridSize * GridSize];
-        Parallel.For(0, GridSize, iy =>
+        ShaderMath.ParallelFor(0, GridSize, iy =>
         {
             float py = -Extent + iy * CellWorld;
             int rowOff = iy * GridSize;
@@ -431,8 +431,29 @@ internal static class ShaderMath
         dst[3] = ToByte(sa + da * invA);
     }
 
+    private static readonly bool s_singleThreaded = OperatingSystem.IsBrowser() || Environment.ProcessorCount <= 1;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void ParallelFor(int fromInclusive, int toExclusive, Action<int> body)
+    {
+        if (s_singleThreaded || toExclusive - fromInclusive <= 1)
+        {
+            for (int i = fromInclusive; i < toExclusive; i++)
+            {
+                body(i);
+            }
+            return;
+        }
+        Parallel.For(fromInclusive, toExclusive, body);
+    }
+
     public static int ResolveRenderSize(float width, float height, float scaleMultiplier = 1.25f, int maxCap = 360)
     {
+        if (OperatingSystem.IsBrowser())
+        {
+            scaleMultiplier = MathF.Min(scaleMultiplier, 0.85f);
+            maxCap = Math.Min(maxCap, 192);
+        }
         float side = MathF.Min(width, height);
         int px = (int)MathF.Ceiling(side * scaleMultiplier);
         return Math.Clamp(px, 40, maxCap);

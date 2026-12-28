@@ -8,7 +8,14 @@ namespace AwA.Bloub.Playground;
 
 public sealed class BloubPlaygroundApp : Application
 {
-    protected override Node CreateMainView() => new PlaygroundView();
+    private readonly bool _initialDark;
+
+    public BloubPlaygroundApp(bool initialDark = false)
+    {
+        _initialDark = initialDark;
+    }
+
+    protected override Node CreateMainView() => new PlaygroundView(_initialDark);
 
     protected override void ConfigureMainWindow(WindowOptions options)
     {
@@ -26,12 +33,17 @@ internal sealed class PlaygroundView : Component
     private readonly State<BloubExpressionId> _expression = new(BloubExpressionId.Natural);
     private readonly State<BloubView> _view = new(BloubView.Auto);
     private readonly State<BloubStateId> _state = new(BloubStateId.Idle);
-    private readonly State<BloubTheme> _theme = new(BloubTheme.Light);
+    private readonly State<BloubTheme> _theme;
     private readonly State<bool> _follow = new(true);
     private readonly State<bool> _paused = new(false);
     private readonly State<float> _size = new(280f);
 
     private BloubBot? _heroBot;
+
+    public PlaygroundView(bool initialDark = false)
+    {
+        _theme = new State<BloubTheme>(initialDark ? BloubTheme.Dark : BloubTheme.Light);
+    }
 
     protected override Node Build()
     {
