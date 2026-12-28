@@ -447,15 +447,18 @@ internal static class ShaderMath
         Parallel.For(fromInclusive, toExclusive, body);
     }
 
-    public static int ResolveRenderSize(float width, float height, float scaleMultiplier = 1.25f, int maxCap = 360)
+    public static int ResolveRenderSize(
+        float width,
+        float height,
+        float renderScale = 1f,
+        float qualityFactor = 1f,
+        int desktopCap = 560,
+        int browserCap = 448)
     {
-        if (OperatingSystem.IsBrowser())
-        {
-            scaleMultiplier = MathF.Min(scaleMultiplier, 0.85f);
-            maxCap = Math.Min(maxCap, 192);
-        }
-        float side = MathF.Min(width, height);
-        int px = (int)MathF.Ceiling(side * scaleMultiplier);
-        return Math.Clamp(px, 40, maxCap);
+        float dpr = Math.Clamp(float.IsFinite(renderScale) ? renderScale : 1f, 1f, 3f);
+        float physSide = MathF.Min(width, height) * dpr;
+        int cap = OperatingSystem.IsBrowser() ? browserCap : desktopCap;
+        int px = (int)MathF.Ceiling(physSide * qualityFactor);
+        return Math.Clamp(px, 48, cap);
     }
 }

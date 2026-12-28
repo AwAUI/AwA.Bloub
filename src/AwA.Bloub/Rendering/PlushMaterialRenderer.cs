@@ -774,12 +774,13 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
         bool still,
         bool brushEnabled,
         MaterialContact? contact,
-        long renderVersion)
+        long renderVersion,
+        float renderScale = 1f)
     {
         float drawSide = MathF.Min(bounds.Width, bounds.Height);
         if (drawSide <= 0.5f) return;
 
-        int bufSize = ShaderMath.ResolveRenderSize(bounds.Width, bounds.Height, 1.0f, 256);
+        int bufSize = ShaderMath.ResolveRenderSize(bounds.Width, bounds.Height, renderScale, qualityFactor: 1.0f, desktopCap: 480, browserCap: 360);
         if (_bitmap is not null && !_bitmap.IsDisposed && _bitmapSize == bufSize && _lastRenderVersion == renderVersion && !contact.HasValue)
         {
             float cx0 = bounds.X + (bounds.Width - drawSide) * 0.5f;
@@ -840,8 +841,8 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
         float shadowOp = ShadowOpacity * oneMinusCompact * ShaderMath.Sat(sy);
 
         float coatTexelsPerRadius = PlushCoatCache.CoatSize / (2f * PlushConstants.CoatExtent);
-        int coatMip = (int)MathF.Round(MathF.Log2(MathF.Max(1e-5f, localPixel * coatTexelsPerRadius)) + NapBias * compact);
-        int reliefMip = (int)MathF.Round(MathF.Log2(MathF.Max(localPixel, MinLoftRadius) * coatTexelsPerRadius));
+        int coatMip = (int)MathF.Floor(MathF.Log2(MathF.Max(1e-5f, localPixel * coatTexelsPerRadius)) + NapBias * compact);
+        int reliefMip = (int)MathF.Floor(MathF.Log2(MathF.Max(localPixel, MinLoftRadius) * coatTexelsPerRadius));
         float lightOffX = (cos * PlushConstants.LightX + sin * PlushConstants.LightY) * (LightReach / (2f * PlushConstants.CoatExtent));
         float lightOffY = (-sin * PlushConstants.LightX + cos * PlushConstants.LightY) * (LightReach / (2f * PlushConstants.CoatExtent));
         float halfSize = bufSize * 0.5f;

@@ -426,12 +426,12 @@ internal sealed unsafe class StickerMaterialRenderer : IDisposable
         }
     }
 
-    public void Draw(DrawingContext dc, Rect bounds, Frame frame, AvatarColors colors, double clock, long renderVersion)
+    public void Draw(DrawingContext dc, Rect bounds, Frame frame, AvatarColors colors, double clock, long renderVersion, float renderScale = 1f)
     {
         float drawSide = MathF.Min(bounds.Width, bounds.Height);
         if (drawSide <= 0.5f) return;
 
-        int bufSize = ShaderMath.ResolveRenderSize(bounds.Width, bounds.Height, 1.15f, 320);
+        int bufSize = ShaderMath.ResolveRenderSize(bounds.Width, bounds.Height, renderScale, qualityFactor: 1.0f, desktopCap: 560, browserCap: 448);
         if (_bitmap is not null && !_bitmap.IsDisposed && _bitmapSize == bufSize && _lastRenderVersion == renderVersion)
         {
             float cx0 = bounds.X + (bounds.Width - drawSide) * 0.5f;

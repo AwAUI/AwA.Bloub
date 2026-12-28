@@ -337,7 +337,7 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
         var mat = _workingFallback ?? _resolvedMaterial;
         try
         {
-            DrawMaterial(ctx.DrawingContext, ctx.ContentBox, mat, frame, scene, activeContact);
+            DrawMaterial(ctx.DrawingContext, ctx.ContentBox, ctx.Scale, mat, frame, scene, activeContact);
         }
         catch (Exception ex)
         {
@@ -350,6 +350,7 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
     private void DrawMaterial(
         DrawingContext dc,
         Rect box,
+        float renderScale,
         ResolvedMaterial mat,
         Frame frame,
         AvatarScene scene,
@@ -387,17 +388,17 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
         {
             case BloubMaterialId.Plush:
                 _plushRenderer ??= new PlushMaterialRenderer();
-                _plushRenderer.Draw(dc, box, frame, scene.Colors, scene.Size, _sampler.Clock, scene.Paused, mat.PlushBrush, contact, _renderVersion);
+                _plushRenderer.Draw(dc, box, frame, scene.Colors, scene.Size, _sampler.Clock, scene.Paused, mat.PlushBrush, contact, _renderVersion, renderScale);
                 break;
 
             case BloubMaterialId.Sticker:
                 _stickerRenderer ??= new StickerMaterialRenderer();
-                _stickerRenderer.Draw(dc, box, frame, scene.Colors, _sampler.Clock, _renderVersion);
+                _stickerRenderer.Draw(dc, box, frame, scene.Colors, _sampler.Clock, _renderVersion, renderScale);
                 break;
 
             case BloubMaterialId.Matrix:
                 _matrixRenderer ??= new MatrixMaterialRenderer();
-                _matrixRenderer.Draw(dc, box, frame, scene.Colors, scene.Size, _renderVersion);
+                _matrixRenderer.Draw(dc, box, frame, scene.Colors, scene.Size, _renderVersion, renderScale);
                 break;
 
             default:
