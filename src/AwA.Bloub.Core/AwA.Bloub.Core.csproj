@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>AwAUI.Bloub.Core</PackageId>
+    <Description>Headless animation engine, shapes, colors, expressions, states, and gestures for AwA.Bloub AI agent avatars.</Description>
+    <RootNamespace>AwA.Bloub</RootNamespace>
+  </PropertyGroup>
+</Project>

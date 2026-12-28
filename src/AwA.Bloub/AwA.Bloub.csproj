@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>AwAUI.Bloub</PackageId>
+    <Description>Animated AI agent avatar component library for AwAUI featuring Flat, Plush (with interactive brushing), holographic Sticker, and LED Matrix materials.</Description>
+    <RootNamespace>AwA.Bloub</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+    <AwAUITailwindRegister>false</AwAUITailwindRegister>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../AwA.Bloub.Core/AwA.Bloub.Core.csproj" />
+    <PackageReference Include="AwAUI.Controls" />
+    <PackageReference Include="AwAUI.Graphics" />
+    <PackageReference Include="AwAUI.Tailwind" />
+    <PackageReference Include="AwAUI.UI" />
+    <PackageReference Include="AwAUI.Markup" PrivateAssets="all" />
+    <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

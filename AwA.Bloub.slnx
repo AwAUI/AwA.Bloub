@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AwA.Bloub.Core/AwA.Bloub.Core.csproj" />
+    <Project Path="src/AwA.Bloub/AwA.Bloub.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/AwA.Bloub.Playground/AwA.Bloub.Playground.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AwA.Bloub.Tests/AwA.Bloub.Tests.csproj" />
+  </Folder>
+</Solution>
