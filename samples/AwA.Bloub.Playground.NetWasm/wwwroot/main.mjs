@@ -12,7 +12,7 @@ function hideOverlay() {
 
 async function boot() {
     try {
-        const mod = await import('./AwA.Bloub.Playground.NetWasm.mjs');
+        const mod = await import('./browser/AwA.Bloub.Playground.NetWasm.mjs');
         const heapState = (globalThis.__awauiNetWasmHeap = { buf: null, u8: null });
         const app = await mod.open();
         activeApp = app;
