@@ -49,8 +49,7 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
     private AvatarScene? _scene;
     private ResolvedMaterial _resolvedMaterial = new(BloubMaterials.Default, false, null);
     private ResolvedMaterial? _workingFallback;
-    private BloubRenderStatus _renderStatus = BloubRenderStatus.Ready;
-    private bool _reportedStatus;
+    private BloubRenderStatus? _renderStatus;
 
     // Cached prop snapshot to skip re-resolving AvatarScene during 60fps animation frames
     private StateValue _cachedState;
@@ -69,10 +68,12 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
     private ActionValue? _queuedAction;
     private ActionDirection? _queuedDirection;
 
-    // Pointer tracking state
-    private BloubPoint? _pointerGaze;
-    private MaterialContact? _pointerContact;
-    private MaterialContact? _pendingTap;
+    // The canvas can move under a stationary pointer. Project client positions
+    // against its current bounds when the gesture or material consumes them.
+    private readonly record struct Contact(Point Position, bool Pressed);
+    private Point? _pointerGaze;
+    private Contact? _pointerContact;
+    private Contact? _pendingTap;
 
     // --- Public Props (1:1 parity with BloubBotProps / AvatarOptions) ---
 
@@ -121,6 +122,9 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
     /// <summary>Optional click callback when the user taps/clicks the avatar.</summary>
     public Action<PointerEvent>? OnClick { get; set; }
 
+    /// <summary>Receives the mounted playback handle, then null when detached. The handle survives parent renders.</summary>
+    public Action<IBloubBotHandle?>? HandleRef { get; set; }
+
     /// <summary>Optional extra CSS classes merged onto the root container.</summary>
     public string? Class { get; set; }
 
@@ -156,6 +160,11 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
         }
         _workingFallback = null;
         SampleCurrentFrame();
+        if (_renderStatus == BloubRenderStatus.Error)
+        {
+            EnsureLoopOrStop();
+            ReportStatus(BloubRenderStatus.Ready);
+        }
         InvalidateSurface();
     }
 
@@ -167,8 +176,10 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
         {
             return;
         }
+        action.Validate(direction);
         _queuedAction = action;
         _queuedDirection = direction;
+        if (_renderStatus == BloubRenderStatus.Error) EnsureLoopOrStop();
         InvalidateSurface();
     }
 
@@ -236,6 +247,15 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
         {
             _workingFallback = null;
         }
+        if (!nextMat.NeedsContact || next.Paused)
+        {
+            _pointerContact = null;
+            _pendingTap = null;
+        }
+        if (next.Paused || !next.Follow)
+        {
+            _pointerGaze = null;
+        }
         if (next.Paused || !next.AllowActions)
         {
             _queuedAction = null;
@@ -261,13 +281,17 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
         float sizePx = (float)scene.Size;
         string sizeStyle = string.Create(CultureInfo.InvariantCulture, $"width: {sizePx:0.##}px; height: {sizePx:0.##}px;");
 
+        var bind = HandleRef;
         UseEffect(() =>
         {
-            if (!_reportedStatus)
-            {
-                _reportedStatus = true;
-                OnRenderStatus?.Invoke(_renderStatus, null);
-            }
+            if (bind is null) return null;
+            bind(this);
+            return () => bind(null);
+        }, bind);
+
+        UseEffect(() =>
+        {
+            if (_renderStatus is null) ReportStatus(BloubRenderStatus.Ready);
             EnsureLoopOrStop();
             InvalidateSurface();
             return null;
@@ -281,6 +305,7 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
             ClipToBounds = false,
             Class = _resolvedMaterial.PlushBrush ? "block w-full h-full cursor-grab" : "block w-full h-full",
             Style = sizeStyle,
+            OnPointerEnter = OnSurfacePointerMove,
             OnPointerMove = OnSurfacePointerMove,
             OnPointerDown = OnSurfacePointerDown,
             OnPointerUp = OnSurfacePointerUp,
@@ -315,7 +340,7 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
             _clockSeconds,
             Level,
             Speech,
-            scene.Paused ? null : _pointerGaze,
+            ReadGaze(scene),
             action,
             direction);
         _renderVersion++;
@@ -324,15 +349,10 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
     private void DrawSurface(DrawingSurfacePaintContext ctx)
     {
         var scene = EnsureScene();
-        if (_lastFrame is null)
-        {
-            SampleCurrentFrame();
-        }
+        // HandleRef can queue a gesture before the first display tick.
+        if (_lastFrame is null && (_renderStatus == BloubRenderStatus.Error || !TrySampleForDisplay())) return;
         var frame = _lastFrame!;
-        var activeContact = _pointerContact is { Pressed: true }
-            ? _pointerContact
-            : (_pendingTap ?? _pointerContact);
-        _pendingTap = null;
+        var activeContact = ReadContact();
 
         var mat = _workingFallback ?? _resolvedMaterial;
         try
@@ -429,36 +449,37 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
 
     private void UpdatePointerFromEvent(PointerEvent e, bool isDown, bool? pressedOverride = null)
     {
-        if (_scene is { Paused: true } || _surfaceRef.Current is not { } el) return;
-        var rect = el.GetBoundingClientRect();
-        if (rect.Width <= 1f || rect.Height <= 1f) return;
+        if (_scene is not { Paused: false } scene) return;
+        bool touch = e.PointerType == PointerType.Touch;
+        if (scene.Follow && !touch && pressedOverride is null) _pointerGaze = e.Position;
+        if (!_resolvedMaterial.NeedsContact || !e.IsPrimary) return;
+        bool pressed = pressedOverride ?? ((e.Buttons & PointerButtons.Left) != 0);
+        _pointerContact = touch && !pressed ? null : new Contact(e.Position, pressed);
+        if (isDown) _pendingTap = _pointerContact;
+    }
 
-        double lx = e.Position.X - rect.Left;
-        double ly = e.Position.Y - rect.Top;
-        bool inside = lx >= 0 && lx < rect.Width && ly >= 0 && ly < rect.Height;
+    private bool TryLocate(Point position, out Rect rect, out double x, out double y)
+    {
+        rect = _surfaceRef.Current?.GetBoundingClientRect() ?? default;
+        x = position.X - rect.Left;
+        y = position.Y - rect.Top;
+        return x >= 0 && x < rect.Width && y >= 0 && y < rect.Height;
+    }
 
-        if (!inside)
-        {
-            _pointerGaze = null;
-            _pointerContact = null;
-            return;
-        }
+    private BloubPoint? ReadGaze(AvatarScene scene)
+    {
+        if (scene.Paused || !scene.Follow || !scene.StateFollowsPointer || _pointerGaze is not { } position
+            || !TryLocate(position, out var rect, out double x, out double y)) return null;
+        return new BloubPoint((x / rect.Width - 0.5) * PointerSensitivity, (y / rect.Height - 0.5) * PointerSensitivity);
+    }
 
-        _pointerGaze = new BloubPoint(
-            (lx / rect.Width - 0.5) * PointerSensitivity,
-            (ly / rect.Height - 0.5) * PointerSensitivity);
-
-        if (_resolvedMaterial.NeedsContact)
-        {
-            double scale = BloubConstants.ViewExtent / Math.Min(rect.Width, rect.Height);
-            bool pressed = pressedOverride ?? ((e.Buttons & PointerButtons.Left) != 0);
-            var contact = new MaterialContact(
-                (lx - rect.Width * 0.5) * scale,
-                (ly - rect.Height * 0.5) * scale,
-                pressed);
-            _pointerContact = contact;
-            if (isDown) _pendingTap = contact;
-        }
+    private MaterialContact? ReadContact()
+    {
+        var active = _pointerContact is { Pressed: true } ? _pointerContact : (_pendingTap ?? _pointerContact);
+        _pendingTap = null;
+        if (active is not { } contact || !TryLocate(contact.Position, out var rect, out double x, out double y)) return null;
+        double scale = BloubConstants.ViewExtent / Math.Min(rect.Width, rect.Height);
+        return new MaterialContact((x - rect.Width * 0.5) * scale, (y - rect.Height * 0.5) * scale, contact.Pressed);
     }
 
     private void OnSurfacePointerMove(PointerEvent e) => UpdatePointerFromEvent(e, isDown: false);
@@ -466,7 +487,7 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
     private void OnSurfacePointerDown(PointerEvent e)
     {
         UpdatePointerFromEvent(e, isDown: true, pressedOverride: e.Button == PointerButtons.Left);
-        if (_resolvedMaterial.NeedsContact && e.Button == PointerButtons.Left)
+        if (!Paused && e.IsPrimary && _resolvedMaterial.NeedsContact && e.Button == PointerButtons.Left)
         {
             _surfaceRef.Current?.SetPointerCapture(e.PointerId);
         }
@@ -484,21 +505,24 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
 
     private void OnSurfacePointerLeave(PointerEvent e)
     {
-        _pointerGaze = null;
-        if (_pointerContact is not { Pressed: true })
-        {
-            _pointerContact = null;
-        }
+        if (e.PointerType != PointerType.Touch) _pointerGaze = null;
+        if (e.IsPrimary) _pointerContact = null;
     }
 
     private void OnSurfacePointerCancel(PointerEvent e)
     {
-        _pointerGaze = null;
-        _pointerContact = null;
-        _pendingTap = null;
+        OnSurfacePointerLeave(e);
+        if (e.IsPrimary) _pendingTap = null;
     }
 
     // --- 60fps Shared Scheduler Animation Loop (Zero DOM Rebuilds) ---
+
+    private void ReportStatus(BloubRenderStatus status, Exception? cause = null)
+    {
+        if (_renderStatus == status) return;
+        _renderStatus = status;
+        OnRenderStatus?.Invoke(status, cause);
+    }
 
     private void EnsureLoopOrStop()
     {
@@ -533,8 +557,26 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
         }
 
         _clockSeconds += dt;
-        SampleCurrentFrame();
-        InvalidateSurface();
+        if (TrySampleForDisplay()) InvalidateSurface();
+    }
+
+    private bool TrySampleForDisplay()
+    {
+        try
+        {
+            SampleCurrentFrame();
+        }
+        catch (Exception error)
+        {
+            // A custom pose runs on the shared display tick. Keep the last
+            // good frame and let the other avatars continue animating.
+            StopLoop();
+            _sampler.Suspend();
+            ReportStatus(BloubRenderStatus.Error, error);
+            return false;
+        }
+        ReportStatus(BloubRenderStatus.Ready);
+        return true;
     }
 
     private void StopLoop()

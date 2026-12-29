@@ -32,9 +32,10 @@
     <PackageReference Include="AwAUI.UI" />
   </ItemGroup>
 
-  <!-- Share PlaygroundApp.cs directly with Desktop sample -->
+  <!-- Both hosts run the same controls and the same AwA.Bloub renderer. -->
+  <Import Project="../AwA.Bloub.Playground/Playground.Shared.props" />
   <ItemGroup>
-    <Compile Include="../AwA.Bloub.Playground/PlaygroundApp.cs" Link="PlaygroundApp.cs" />
+    <Compile Include="../AwA.Bloub.Playground/Playground*.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- Reuse AwAUI.Browser and AwAUI.Rhi.WebGL sources with NetWasm Interop shims in Bridge/ -->
@@ -46,12 +47,6 @@
     <Compile Include="$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/**/*.cs"
              Exclude="$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/Interop/WebGLInterop.cs;$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/obj/**;$(AwAUIRoot)src/Rhi/AwAUI.Rhi.WebGL/bin/**"
              Link="Linked/AwAUI.Rhi.WebGL/%(RecursiveDir)%(Filename)%(Extension)" />
-  </ItemGroup>
-
-  <!-- Embedded fallback font (WASM cannot enumerate OS fonts) -->
-  <ItemGroup>
-    <EmbeddedResource Include="$(AwAUIRoot)tests/TestFiles/Fonts/NotoSans-Regular.ttf"
-                      LogicalName="AwA.Bloub.Playground.NetWasm.NotoSans-Regular.ttf" />
   </ItemGroup>
 
   <!-- NetWasm static JS interop modules -->

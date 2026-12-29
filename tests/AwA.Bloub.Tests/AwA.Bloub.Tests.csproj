@@ -1,5 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- Exercise the same view as both hosts without launching a native window. -->
+  <Import Project="../../samples/AwA.Bloub.Playground/Playground.Shared.props" />
   <ItemGroup>
+    <Compile Include="../../samples/AwA.Bloub.Playground/Playground*.cs" Link="Playground/%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />

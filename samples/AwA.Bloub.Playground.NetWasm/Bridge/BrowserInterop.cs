@@ -16,6 +16,9 @@ internal static partial class BrowserInterop
     [JSImport("getLocationSearch", ModuleName)]
     public static partial string GetLocationSearch();
 
+    [JSImport("usesMacShortcuts", ModuleName)]
+    public static partial bool UsesMacShortcuts();
+
     [JSImport("getLocationPathname", ModuleName)]
     public static partial string GetLocationPathname();
 

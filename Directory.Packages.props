@@ -9,6 +9,7 @@
     <PackageVersion Include="AwAUI.Foundation" Version="0.3.25" />
     <PackageVersion Include="AwAUI.Generators" Version="0.3.25" />
     <PackageVersion Include="AwAUI.Graphics" Version="0.3.25" />
+    <PackageVersion Include="AwAUI.Icons.Lucide" Version="0.3.25" />
     <PackageVersion Include="AwAUI.Imaging" Version="0.3.25" />
     <PackageVersion Include="AwAUI.Markup" Version="0.3.25" />
     <PackageVersion Include="AwAUI.Platform" Version="0.3.25" />

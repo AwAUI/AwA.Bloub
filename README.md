@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · **[Live NetWasm Playground](https://awaui.com/bloub)** · [AwAUI Docs](https://awaui.com/docs/bloub)
 
-Pure-C# [AwAUI](https://github.com/AwAUI/AwAUI) port of [meowsora/bloub](https://github.com/meowsora/bloub) — expressive, animated AI agent avatars with 100% API and visual parity. Built with zero reflection, full NativeAOT / IL Trimming support, and multi-platform rendering across **Desktop (Windows / macOS / Linux)**, **WebAssembly (NetWasm + WebGL2)**, and **Mobile / HarmonyOS**.
+Pure-C# [AwAUI](https://github.com/AwAUI/AwAUI) port of [meowsora/bloub](https://github.com/meowsora/bloub) — expressive, animated AI agent avatars. Built with zero reflection, full NativeAOT / IL Trimming support, and multi-platform rendering across **Desktop (Windows / macOS / Linux)**, **WebAssembly (NetWasm + WebGL2)**, and **Mobile / HarmonyOS**.
 
 ![Flat blue cloud, plush orange octopus, holographic ghost sticker, and turquoise LED matrix squircle rendered by AwA.Bloub](.github/bloub.png)
 
@@ -16,9 +16,9 @@ Try every shape, color, expression, camera view, continuous state, one-shot gest
 
 ## Features
 
-- **14 Organic Shapes**: `Cloud`, `Star`, `Hex`, `Clover`, `Squircle`, `Ghost`, `Sparkle`, `Octopus`, `Drop`, `Teardrop`, `Puddle`, `Pebble`, `Sprout`, `Gem` — exact SVG cubic Bézier contour sampling (512 radial samples).
-- **11 Theme-Aware Colors**: `Blue`, `Slate`, `Turquoise`, `Violet`, `Magenta`, `Coral`, `Orange`, `Amber`, `Green`, `Indigo`, `Pink` — automatically adapts body & eye palettes for Light and Dark themes.
-- **9 Expressions & 4 Camera Views**: `Natural`, `Happy`, `Warm`, `Surprised`, `Curious`, `Sad`, `Puzzled`, `Wry`, `Suspicious`; views `Auto`, `Front`, `Side`, `Tilt` with automatic optical sizing for small icons.
+- **14 shapes** include `Circle`, `Triangle`, `Diamond`, `Squircle`, `Capsule`, `Hexagon`, `Pebble`, `Cloud`, `Droplet`, `Ghost`, `Spark`, `Pentagon`, `Octopus`, `Flower`.
+- **11 theme-aware colors** include `Ink`, `Brown`, `Red`, `Orange`, `Amber`, `Green`, `Turquoise`, `Blue`, `Purple`, `Pink`, `Gray`.
+- **9 expressions** include `Natural`, `Focus`, `Curious`, `Unsure`, `Smile`, `Surprise`, `Concern`, `Firm`, `Drowsy`. Gaze options are `Auto`, `Center`, `Up`, `Side`.
 - **6 Continuous States**: `Idle`, `Listen`, `Think`, `Work`, `Speak`, `Sleep`.
 - **10 One-Shot Gestures**: `Nod`, `Shake`, `Tilt`, `Glance`, `Startle`, `Hop`, `Laugh`, `Wink`, `Peek`, `Stretch`.
 - **4 Material Finishes + Custom Materials**:
@@ -26,8 +26,8 @@ Try every shape, color, expression, camera view, continuous state, one-shot gest
   - `Plush` — multi-layer SIMD-mipmapped fur coat, 10,800 live guard hairs, textured felt eyes, and interactive pointer combing & pressing (`brush: true`).
   - `Sticker` — glossy holographic foil with angle-shifted iridescence, paper die-cut border, corner peel, and twinkling stars.
   - `Matrix` — backlit dot-matrix LED grid with optical pitch scaling and glowing specular cores.
-- **Voice & Speech Accent Sync**: Feed real-time microphone/TTS RMS via `Voice` (0..1) or drive live text cadence with `Speech` (tracks words/punctuation into natural speaking motion).
-- **Full Custom Authoring**: Define your own shapes (`BloubShapes.Define`), colors (`BloubColors.Define`), expressions (`BloubExpressions.Define`), continuous states (`BloubStates.Define`), one-shot actions (`BloubActions.Define`), and custom materials (`BloubMaterials.Custom`).
+- **Voice and timing** use `Level` for normalized amplitude and `Speech` for audio time and accent timestamps.
+- **Full Custom Authoring**: Define your own shapes (`BloubShapes.Define`), colors (`BloubColors.Define`), expressions (`BloubExpressions.Define`), continuous states (`BloubStates.Define`), one-shot actions (`BloubActions.Define`), and custom materials (`BloubMaterials.Define`).
 - **60fps Zero-Rebuild Architecture**: Shared lockstep `BloubScheduler` per `UIRoot`, 256×256 cached body SDFs, LUT-accelerated shader math, and zero DOM rebuilds per frame.
 
 ## Packages
@@ -51,50 +51,42 @@ using AwAUI.UI;
 public sealed class AgentAvatar : Component
 {
     public bool IsThinking { get; set; }
-    private BloubBot? _bot;
+    private IBloubBotHandle? _bot;
 
-    protected override Node Build()
+    private void Bind(IBloubBotHandle? handle) => _bot = handle;
+
+    protected override Node Build() => new BloubBot
     {
-        var bot = new BloubBot
-        {
-            Shape = BloubShapeId.Cloud,
-            Material = BloubMaterials.Plush(brush: true),
-            Color = BloubColorId.Orange,
-            Expression = BloubExpressionId.Natural,
-            State = IsThinking ? BloubStateId.Think : BloubStateId.Idle,
-            Theme = BloubTheme.Light,
-            Size = 128,
-            Follow = true,
-            OnClick = _ => _bot?.Play(BloubActionId.Wink),
-        };
-        _bot = bot;
-        return bot;
-    }
+        HandleRef = Bind,
+        Shape = BloubShapeId.Flower,
+        Material = BloubMaterialId.Matrix,
+        Color = BloubColorId.Ink,
+        Expression = BloubExpressionId.Natural,
+        State = IsThinking ? BloubStateId.Think : BloubStateId.Idle,
+        Theme = BloubTheme.Dark,
+        Size = 128,
+        Follow = !IsThinking,
+        OnClick = _ => _bot?.Play(BloubActionId.Wink),
+    };
 }
 ```
 
-### 2. Triggering Gestures & Voice / Speech Sync
+### 2. Gestures, direction and voice
+
+`HandleRef` receives the mounted player and clears it on detach. In an event handler, call `_bot?.Play(BloubActionId.Glance, ActionDirection.Left)` to glance left. Only Shake, Glance and Peek take a side. Omit the direction for Auto. `ActionInfo.Direction` describes the automatic policy for each gesture.
+
+The last request before the next frame wins. Paused and sleeping avatars ignore gestures. `_bot?.Replay()` cancels the gesture and resets the clock, preserving `Paused`. The Playground also turns off pause when you press Replay.
+
+If a custom gesture throws during playback, the affected avatar stops and reports `BloubRenderStatus.Error` through `OnRenderStatus`. Other avatars keep running. Call `Replay()` or play a valid gesture to recover.
+
+For speech, provide a level from 0 to 1 and optional accent times in seconds.
 
 ```csharp
-// Trigger a one-shot gesture at any time
-bot.Play(BloubActionId.Nod);
-bot.Play(BloubActionId.Laugh);
-bot.Play(BloubActionId.Startle);
-
-// Drive speaking motion from an audio RMS level (0..1)
 var speakingBot = new BloubBot
 {
-    Shape = BloubShapeId.Octopus,
     State = BloubStateId.Speak,
-    Voice = currentAudioLevel,
-};
-
-// Or sync directly to streaming assistant text
-var streamingBot = new BloubBot
-{
-    Shape = BloubShapeId.Ghost,
-    State = BloubStateId.Speak,
-    Speech = currentAssistantTranscript,
+    Level = 0.6,
+    Speech = new SpeechTiming { Time = 0.32, Accents = [0.5, 1.2] },
 };
 ```
 
@@ -104,7 +96,7 @@ var streamingBot = new BloubBot
 // Crisp vector
 Material = BloubMaterialId.Flat
 
-// Interactive plush with fur combing enabled (default) or disabled
+// Interactive plush with fur combing enabled
 Material = BloubMaterials.Plush(brush: true)
 
 // Holographic sticker
@@ -117,16 +109,24 @@ Material = BloubMaterialId.Matrix
 ### 4. Custom Authoring
 
 ```csharp
-// Custom shape from an SVG path
-var diamond = BloubShapes.Define("diamond", "M 0 -1 L 1 0 L 0 1 L -1 0 Z", BloubColorId.Violet);
+var wave = BloubShapes.Define(new ShapeOptions
+{
+    Name = "wave",
+    Radius = angle => 1 + 0.08 * System.Math.Cos(5 * angle),
+    Color = BloubColorId.Purple,
+});
 
-// Custom light/dark color palette
-var mint = BloubColors.Define(
-    lightBody: "#34d399", lightEyes: "#064e3b",
-    darkBody: "#6ee7b7",  darkEyes: "#022c22");
+var mint = BloubColors.Define(new ColorOptions
+{
+    Body = "#34d399", Eyes = "#064e3b",
+    DarkBody = "#6ee7b7", DarkEyes = "#022c22",
+});
 
-// Custom expression, continuous state, or one-shot gesture
-var proud = BloubExpressions.Define(baseExpression: BloubExpressionId.Happy, smile: 0.9, squint: 0.25);
+var proud = BloubExpressions.Define(new ExpressionOptions
+{
+    From = BloubExpressionId.Smile,
+    Both = new EyePatch(Open: 0.9),
+});
 ```
 
 ### 5. Headless Animation Engine (`AwAUI.Bloub.Core`)
@@ -151,22 +151,27 @@ Frame frame = engine.Sample(now: 1.16, size: 128);
 
 | Member | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Shape` | `ShapeValue` | `BloubShapeId.Cloud` | Built-in `BloubShapeId` or custom shape from `BloubShapes.Define`. |
+| `Shape` | `ShapeValue` | `BloubShapeId.Circle` | Built-in `BloubShapeId` or custom shape from `BloubShapes.Define`. |
 | `Material` | `MaterialValue` | `BloubMaterialId.Flat` | `Flat`, `Plush` / `BloubMaterials.Plush(brush)`, `Sticker`, `Matrix`, or custom renderer. |
 | `Color` | `ColorValue?` | `null` (shape default) | Built-in `BloubColorId` or custom palette from `BloubColors.Define`. |
 | `Expression` | `ExpressionValue` | `BloubExpressionId.Natural` | Facial expression preset or custom expression. |
-| `View` | `BloubView` | `BloubView.Auto` | Camera perspective (`Auto`, `Front`, `Side`, `Tilt`). |
+| `View` | `ViewValue` | `BloubView.Auto` | Camera perspective (`Auto`, `Center`, `Up`, `Side`). |
 | `State` | `StateValue` | `BloubStateId.Idle` | Continuous animation state (`Idle`, `Listen`, `Think`, `Work`, `Speak`, `Sleep`, or custom). |
 | `Theme` | `BloubTheme` | `BloubTheme.Light` | Color theme (`Light` or `Dark`). |
-| `Size` | `float` | `120` | Width & height in CSS pixels. |
-| `Follow` | `bool` | `true` | Enables smooth gaze tracking toward the pointer. |
+| `Size` | `float` | `320` | Width & height in CSS pixels. |
+| `Follow` | `bool` | `false` | Enables smooth gaze tracking toward the pointer. |
 | `Paused` | `bool` | `false` | Freezes simulation clock while preserving the current pose. |
-| `Voice` | `double?` | `null` | Real-time voice amplitude (`0..1`) for speech cadence modulation. |
-| `Speech` | `string?` | `null` | Streaming text transcript for automatic speech accent tracking. |
-| `OnClick` | `Action<PointerEventArgs>?` | `null` | Pointer click callback. |
-| `Play(action)` | `void` | — | Plays a one-shot gesture (`BloubActionId` or custom action). |
+| `Level` | `double?` | `null` | Voice amplitude for Listen and Speak. |
+| `Speech` | `SpeechTiming?` | `null` | Audio position, accent timestamps and end flag. |
+| `OnClick` | `Action<PointerEvent>?` | `null` | Pointer click callback. |
+| `OnRenderStatus` | `Action<BloubRenderStatus, Exception?>?` | `null` | Reports status changes and the cause of a playback failure. |
+| `HandleRef` | `Action<IBloubBotHandle?>?` | `null` | Receives the mounted player and clears it on detach. |
+| `Play(action, direction = null)` | `void` | — | Queue a built-in or custom gesture. |
+| `Replay()` | `void` | — | Reset playback and material state. |
 
 ## Build, Test & Run
+
+The desktop and NetWasm samples open with Flower, Matrix, 128 px and Thinking in dark mode. Use `--light` on desktop or `?theme=light` in the browser. Below 960 px, open **Avatar settings** to access the controls.
 
 ```bash
 # Build & test core + UI libraries

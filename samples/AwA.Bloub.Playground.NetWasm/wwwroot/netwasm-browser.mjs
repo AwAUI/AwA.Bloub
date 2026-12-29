@@ -1,5 +1,10 @@
 export * from './awaui-browser.js';
 
+export function usesMacShortcuts() {
+    const platform = navigator.userAgentData?.platform || navigator.platform;
+    return /^(Mac|iPhone|iPad|iPod|iOS)/i.test(platform);
+}
+
 export function getLocationSearch() {
     return typeof location !== 'undefined' && typeof location.search === 'string'
         ? location.search

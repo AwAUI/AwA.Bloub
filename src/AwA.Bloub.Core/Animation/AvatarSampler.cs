@@ -103,6 +103,11 @@ public sealed class AvatarSampler
     {
         Suspend();
         _clock = 0.0;
+        ClearPlayback();
+    }
+
+    private void ClearPlayback()
+    {
         _engine = null;
         _lastScene = null;
         _attention = s_inattentive;
@@ -131,8 +136,11 @@ public sealed class AvatarSampler
         ActionValue? queuedAction = null,
         ActionDirection? queuedDirection = null)
     {
-        double elapsed = scene.Paused ? 0.0 : Math.Max(0.0, nowSeconds - (_lastTickSeconds ?? nowSeconds));
-        _lastTickSeconds = scene.Paused ? null : nowSeconds;
+        var actionClip = scene.Paused || !scene.AllowActions ? null : queuedAction?.Resolve(queuedDirection);
+        // A late frame must not make the next tick count the same interval twice.
+        double previousTick = _lastTickSeconds ?? nowSeconds;
+        _lastTickSeconds = scene.Paused ? null : Math.Max(previousTick, nowSeconds);
+        double elapsed = (_lastTickSeconds ?? previousTick) - previousTick;
         _clock += elapsed;
 
         var prevScene = _lastScene;
@@ -140,18 +148,16 @@ public sealed class AvatarSampler
         var prevAttention = _attention;
         var prevSpeech = _speech;
 
+        // Commit only successful samples. A poster or a throwing custom pose must
+        // never become the outgoing state of the next live transition.
+        ClearPlayback();
         bool changedState = prevScene is null || !ReferenceEquals(prevScene.State, scene.State);
         bool changedAppearance = prevScene is not null && (!ReferenceEquals(prevScene.Shape, scene.Shape) || !ReferenceEquals(prevScene.Face, scene.Face));
 
         if (scene.Paused && changedState)
         {
             var poster = new PlaybackEngine(scene.State, scene.Shape, scene.Face);
-            var posterFrame = poster.Sample(scene.State.PosterFor(), scene.Size);
-            _engine = null;
-            _lastScene = scene;
-            _attention = s_inattentive;
-            _speech = null;
-            return posterFrame;
+            return poster.Sample(scene.State.PosterFor(), scene.Size);
         }
 
         var engine = prevEngine ?? new PlaybackEngine(scene.State, scene.Shape, scene.Face, _clock, _idleOffset);
@@ -172,14 +178,14 @@ public sealed class AvatarSampler
             engine.SetFace(scene.Face, at);
         }
 
-        var attention = EaseAttention(prevAttention, scene.Follow && scene.StateFollowsPointer ? pointer : null, elapsed);
+        var target = scene.Follow && scene.StateFollowsPointer ? pointer : null;
+        var attention = EaseAttention(prevAttention, target, elapsed);
         engine.SetLook(
             GazeLook.LookToward(attention.X, attention.Y, attention.Strength),
-            pointer?.X ?? 0.0,
+            target?.X ?? 0.0,
             new Lean(MaxLeanX * attention.X, MaxLeanY * attention.Y, MaxLeanRoll * attention.X));
 
         var speech = prevSpeech;
-        Clip? actionClip = queuedAction?.Resolve();
         if (!scene.Paused)
         {
             engine.SetLevel(resolvedLevel, _clock);

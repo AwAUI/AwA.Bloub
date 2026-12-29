@@ -19,10 +19,6 @@ namespace AwA.Bloub.Playground.NetWasm;
 /// </summary>
 public static partial class Program
 {
-    private const string FontResourceName = "AwA.Bloub.Playground.NetWasm.NotoSans-Regular.ttf";
-    private static readonly string[] SansGenericFamilies = ["sans-serif", "system-ui", "-apple-system", "ui-sans-serif", "serif"];
-    private static readonly string[] MonoGenericFamilies = ["monospace", "ui-monospace"];
-
     private static IDisposable? s_session;
     private static RenderBackend? s_backend;
     private static BrowserVsyncClock? s_clock;
@@ -38,11 +34,13 @@ public static partial class Program
     {
         NetWasmHeap.EnsureSynced();
 
+        // WebAssembly's runtime OS does not identify the user's keyboard conventions.
+        Shortcuts.UseMacConventions = BrowserInterop.UsesMacShortcuts();
         string search = BrowserInterop.GetLocationSearch();
         bool useWebGL = search.IndexOf("renderer=software", StringComparison.OrdinalIgnoreCase) < 0
             && search.IndexOf("renderer=canvas", StringComparison.OrdinalIgnoreCase) < 0;
-        bool dark = search.IndexOf("dark=1", StringComparison.OrdinalIgnoreCase) >= 0
-            || search.IndexOf("theme=dark", StringComparison.OrdinalIgnoreCase) >= 0;
+        bool dark = !search.Contains("theme=light", StringComparison.OrdinalIgnoreCase)
+            && !search.Contains("dark=0", StringComparison.OrdinalIgnoreCase);
 
         var textEngine = CreateTextEngine();
         var platform = await BrowserPlatform.CreateAsync().ConfigureAwait(true);
@@ -79,22 +77,13 @@ public static partial class Program
         s_session = null;
         s_backend?.Dispose();
         s_backend = null;
+        Shortcuts.ResetPlatformConventions();
     }
 
     private static DefaultTextEngine CreateTextEngine()
     {
         var fonts = new FontCollection();
-        using var stream = typeof(Program).Assembly.GetManifestResourceStream(FontResourceName)
-            ?? throw new InvalidOperationException("Missing embedded font resource: " + FontResourceName);
-        byte[] bytes = new byte[stream.Length];
-        stream.ReadExactly(bytes);
-        fonts.Register(bytes);
-
-        foreach (string family in SansGenericFamilies)
-            fonts.SetGenericFamily(family, "Noto Sans");
-        foreach (string family in MonoGenericFamilies)
-            fonts.SetGenericFamily(family, "Noto Sans");
-
+        BloubPlaygroundApp.RegisterFonts(fonts);
         return new DefaultTextEngine(fonts);
     }
 }

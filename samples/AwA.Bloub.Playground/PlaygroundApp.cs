@@ -1,280 +1,301 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using AwAUI;
+using AwAUI.Icons.Lucide;
 using AwAUI.Platform;
+using AwAUI.Svg;
+using AwAUI.Text;
 using AwAUI.UI;
 
 namespace AwA.Bloub.Playground;
 
-public sealed class BloubPlaygroundApp : Application
+public sealed class BloubPlaygroundApp(bool initialDark = true) : Application
 {
-    private readonly bool _initialDark;
-
-    public BloubPlaygroundApp(bool initialDark = false)
-    {
-        _initialDark = initialDark;
-    }
-
-    protected override Node CreateMainView() => new PlaygroundView(_initialDark);
+    protected override Node CreateMainView() => new PlaygroundView(initialDark);
 
     protected override void ConfigureMainWindow(WindowOptions options)
     {
-        options.Title = "AwA.Bloub — Playground";
+        options.Title = "Bloub · Playground";
         options.Size = new Size(1240, 820);
+    }
+
+    internal static Stream Resource(string file) =>
+        typeof(BloubPlaygroundApp).Assembly.GetManifestResourceStream("Playground." + file)
+        ?? throw new InvalidOperationException("Missing Playground resource " + file);
+
+    public static void RegisterFonts(FontCollection fonts)
+    {
+        foreach (string file in new[] { "Geist.ttf", "GeistMono.ttf", "NotoSansSC.ttf" })
+        {
+            using var stream = Resource(file);
+            byte[] bytes = new byte[stream.Length];
+            stream.ReadExactly(bytes);
+            fonts.Register(bytes);
+        }
+        fonts.SetGenericFamily("sans-serif", "Geist", "Noto Sans SC");
+        fonts.SetGenericFamily("system-ui", "Geist", "Noto Sans SC");
+        fonts.SetGenericFamily("monospace", "Geist Mono");
     }
 }
 
-internal sealed class PlaygroundView : Component
+internal sealed partial class PlaygroundView(bool initialDark) : Component
 {
-    private readonly State<BloubShapeId> _shape = new(BloubShapeId.Cloud);
-    private readonly State<BloubMaterialId> _material = new(BloubMaterialId.Plush);
-    private readonly State<bool> _plushBrush = new(true);
-    private readonly State<BloubColorId?> _color = new(null);
+    private const int RailWidth = 316;
+    private static readonly string Styles = LoadStyles();
+    private readonly State<bool> _dark = new(initialDark);
+    private readonly State<bool> _chinese = new(false);
+    private readonly State<bool> _sheet = new(false);
+    private readonly State<bool> _paused = new(false);
+    private readonly State<BloubShapeId> _shape = new(BloubShapeId.Flower);
+    private readonly State<BloubMaterialId> _material = new(BloubMaterialId.Matrix);
+    private readonly State<BloubColorId> _color = new(BloubColorId.Ink);
+    private readonly State<string?> _custom = new(null);
     private readonly State<BloubExpressionId> _expression = new(BloubExpressionId.Natural);
     private readonly State<BloubView> _view = new(BloubView.Auto);
-    private readonly State<BloubStateId> _state = new(BloubStateId.Idle);
-    private readonly State<BloubTheme> _theme;
+    private readonly State<BloubStateId> _state = new(BloubStateId.Think);
     private readonly State<bool> _follow = new(true);
-    private readonly State<bool> _paused = new(false);
-    private readonly State<float> _size = new(280f);
+    private readonly State<bool> _brush = new(true);
+    private readonly State<double?> _level = new(null);
+    private readonly State<int> _size = new(128);
+    private readonly State<ActionDirection?> _direction = new(null);
+    private readonly ScrollController _preview = new();
+    private Point _overflow;
+    private IBloubBotHandle? _hero;
+    private Size _viewport;
 
-    private BloubBot? _heroBot;
+    protected override string GlobalStyleSheet => Styles;
 
-    public PlaygroundView(bool initialDark = false)
+    private static string LoadStyles()
     {
-        _theme = new State<BloubTheme>(initialDark ? BloubTheme.Dark : BloubTheme.Light);
+        using var reader = new StreamReader(BloubPlaygroundApp.Resource("css"));
+        return reader.ReadToEnd();
+    }
+
+    private string T(string en, string zh) => _chinese.Value ? zh : en;
+    private bool Compact => _viewport.Width < 960;
+    private bool Landscape => Compact && _viewport.Width >= 520 && _viewport.Height <= 550;
+    private bool Narrow => _viewport.Width < 640;
+    private bool CanFollow => BloubStates.All[(int)_state.Value].Follow;
+    private bool HasLevel => _state.Value is BloubStateId.Listen or BloubStateId.Speak;
+    private bool GesturesDisabled => _paused.Value || _state.Value == BloubStateId.Sleep;
+    private BloubTheme Theme => _dark.Value ? BloubTheme.Dark : BloubTheme.Light;
+    private ColorValue SelectedColor => _custom.Value is { } hex ? new ColorValue(hex) : new ColorValue(_color.Value);
+
+    protected override void OnMount()
+    {
+        if (Root is not { } root) return;
+        root.LayoutCompleted += OnLayout;
+        OnLayout(root);
+    }
+
+    protected override void OnUnmount()
+    {
+        if (Root is { } root) root.LayoutCompleted -= OnLayout;
+    }
+
+    private void OnLayout(UIRoot root)
+    {
+        // Center oversized previews on resize, without fighting a user's manual scroll.
+        var overflow = _preview.MaxOffset;
+        if (overflow != _overflow)
+        {
+            _overflow = overflow;
+            _preview.JumpTo(overflow.X / 2, overflow.Y / 2);
+        }
+        if (root.ViewportSize == _viewport) return;
+        _viewport = root.ViewportSize;
+        InvalidateFromLayout();
     }
 
     protected override Node Build()
     {
-        bool dark = _theme.Value == BloubTheme.Dark;
-        string pageBg = dark ? "#0f1117" : "#f7f8fb";
-        string panelBg = dark ? "#171a24" : "#ffffff";
-        string border = dark ? "#282d3d" : "#e5e7ef";
-        string fg = dark ? "#f3f4f8" : "#151822";
-        string muted = dark ? "#9ca3b5" : "#5e6678";
+        if (Root is { } root) _viewport = root.ViewportSize;
+        int edge = Compact ? 16 : 24;
+        int header = Narrow ? 56 : 68;
+        int width = Math.Max(1, (int)_viewport.Width - 2 * edge);
+        int height = Math.Max(1, (int)_viewport.Height - header - 2 * edge);
+        int panelHeight = Compact && !Landscape ? Math.Min(420, (int)(_viewport.Height * .41f)) : height;
+        int panelWidth = Compact ? Math.Min(560, Landscape ? width / 2 : width) : RailWidth;
+        int gap = Compact ? 8 : edge;
+        bool expanded = !Compact || _sheet.Value;
+        bool bottom = Compact && !Landscape;
+        int stageWidth = width - (expanded && !bottom ? panelWidth + gap : 0);
+        int stageHeight = height - (expanded && bottom ? panelHeight + gap : 0);
+        int side = Compact ? Math.Clamp(Math.Min(stageWidth, stageHeight - 44), 1, _size.Value) : _size.Value;
+        var content = new List<Node> { Stage(side) };
+        if (expanded) content.Add(Panel(panelWidth, panelHeight));
 
-        MaterialValue matVal = _material.Value == BloubMaterialId.Plush
-            ? BloubMaterials.Plush(_plushBrush.Value)
-            : _material.Value;
+        return new Div
+        {
+            Class = _dark.Value ? "pg pg-dark" : "pg",
+            Children =
+            [
+                Header(header),
+                new Div
+                {
+                    Class = "pg-main",
+                    Style = $"padding:{edge}px; gap:{gap}px; flex-direction:{(bottom ? "column" : "row")}; align-items:{(bottom ? "center" : "stretch")};",
+                    Children = [.. content],
+                },
+            ],
+        };
+    }
 
-        ColorValue? colorVal = _color.Value is { } cid ? cid : null;
+    private void BindHero(IBloubBotHandle? handle) => _hero = handle;
 
+    // Replay with the updated pause and voice props already on the mounted bot.
+    private void RewindAfterUpdate() => Root?.RequestAfterLayout(() => _hero?.Replay());
+
+    private void Replay()
+    {
+        _paused.Value = false;
+        RewindAfterUpdate();
+    }
+
+    private void Trigger(ActionInfo action)
+    {
+        if (!GesturesDisabled)
+            _hero?.Play(action.Id, action.Direction == DirectionPolicy.None ? null : _direction.Value);
+    }
+
+    private Node Stage(int side)
+    {
         var hero = new BloubBot
         {
+            HandleRef = BindHero,
             Shape = _shape.Value,
-            Material = matVal,
-            Color = colorVal,
+            Material = _material.Value == BloubMaterialId.Plush ? BloubMaterials.Plush(_brush.Value) : _material.Value,
+            Color = SelectedColor,
             Expression = _expression.Value,
             View = _view.Value,
             State = _state.Value,
-            Theme = _theme.Value,
-            Follow = _follow.Value,
+            Theme = Theme,
+            Level = _level.Value,
+            Follow = CanFollow && _follow.Value,
             Paused = _paused.Value,
-            Size = _size.Value,
-            OnClick = _ => _heroBot?.Play(BloubActionId.Wink),
+            Size = side,
+            Style = "flex-shrink:0;",
         };
-        _heroBot = hero;
-
-        var stage = new Div
+        var playback = new List<Node>
         {
-            Style = $"flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 28px; background: {pageBg};",
+            Tool(_paused.Value ? T("Play", "播放") : T("Pause", "暂停"),
+                _paused.Value ? LucideIcons.Play : LucideIcons.Pause, () => _paused.Value = !_paused.Value),
+            Tool(T("Replay", "重播"), LucideIcons.RotateCcw, Replay),
+        };
+        if (Compact && !_sheet.Value)
+            playback.Add(Tool(T("Avatar settings", "头像设置"), LucideIcons.SlidersHorizontal, () => _sheet.Value = true, true));
+        return new Div
+        {
+            Class = "pg-stage",
             Children =
             [
                 new Div
                 {
-                    Style = $"width: 380px; height: 380px; display: flex; align-items: center; justify-content: center; border-radius: 28px; background: {panelBg}; border: 1px solid {border};",
-                    Children = [hero],
+                    Class = "pg-preview",
+                    ScrollController = _preview,
+                    AriaLabel = T("Avatar preview", "头像预览"),
+                    Children = [new Div { Class = "pg-center", Style = $"min-width:{side}px; min-height:{side}px;", Children = [hero] }],
                 },
+                new Div { Class = Compact ? "pg-playback pg-compact" : "pg-playback", Children = [.. playback] },
+            ],
+        };
+    }
+
+    private static Button Tool(string label, SvgDocument icon, Action click, bool primary = false) => new()
+    {
+        Class = primary ? "pg-btn pg-tool pg-primary" : "pg-btn pg-tool",
+        Children = [new Icon(icon) { Size = "14px" }, new Text(label)],
+        OnClick = _ => click(),
+    };
+
+    private static Button Symbol(string label, SvgDocument icon, Action click) => new()
+    {
+        AriaLabel = label,
+        Class = "pg-btn pg-symbol",
+        Children = [new Icon(icon) { Size = "18px" }],
+        OnClick = _ => click(),
+    };
+
+    private void Open(string url) => _ = Platform.Launcher.LaunchUriAsync(new Uri(url));
+
+    private Node LanguageMenu()
+    {
+        Node Option(string name, bool chinese)
+        {
+            var item = new AwAUI.Controls.MenuFlyoutItem
+            {
+                AriaLabel = name,
+                OnClick = _ => _chinese.Value = chinese,
+                Children = [new Text(name)],
+            };
+            if (_chinese.Value == chinese)
+                item.Children.Add(new Icon(LucideIcons.Check) { Size = "16px" });
+            return item;
+        }
+        return new AwAUI.Controls.MenuFlyout
+        {
+            Trigger = new Icon(PlaygroundIcons.Languages) { Size = "18px" },
+            TriggerAriaLabel = T("Language", "切换语言"),
+            TriggerClass = "pg-btn pg-symbol pg-muted",
+            Placement = AwAUI.Controls.Primitives.Placement.BottomEnd,
+            SideOffset = 6,
+            Children = [Option("English", false), Option("简体中文", true)],
+        };
+    }
+
+    private Node Header(int height)
+    {
+        bool dark = _dark.Value;
+        bool tiny = _viewport.Width < 466;
+        bool phone = _viewport.Width < 368;
+        var brand = new Button
+        {
+            Class = "pg-btn pg-brand",
+            AriaLabel = "Bloub",
+            OnClick = _ => Open("https://bloub.meowsora.com/"),
+            Children = [new Icon(PlaygroundIcons.Logo) { Size = "26px" }],
+        };
+        if (!tiny) brand.Children = [new Icon(PlaygroundIcons.Logo) { Size = "26px" }, new Text("Bloub")];
+        int padding = Narrow ? (phone ? 8 : 12) : Math.Clamp((int)Math.Round(_viewport.Width / 32), 24, 48);
+        return new Div
+        {
+            Class = "pg-header",
+            Style = $"height:{height}px;",
+            Children =
+            [
                 new Div
                 {
-                    Style = $"font-size: 13px; color: {muted};",
+                    Class = phone ? "pg-nav pg-small pg-phone" : Narrow ? "pg-nav pg-small" : "pg-nav",
+                    Style = $"padding:0 {padding}px;",
                     Children =
                     [
-                        new Text(_material.Value == BloubMaterialId.Plush && _plushBrush.Value
-                            ? "Drag across the avatar to comb & press its fur, or click to wink."
-                            : "Move cursor over the avatar to track gaze, or click to wink."),
+                        brand,
+                        new Button
+                        {
+                            Class = "pg-btn pg-link",
+                            Children = [new Text(T("Docs", "文档"))],
+                            OnClick = _ => Open(T("https://awaui.com/docs/bloub", "https://awaui.com/zh-CN/docs/bloub")),
+                        },
+                        new Text("Playground") { Class = "pg-current" },
+                        new Div { Style = "flex:1;" },
+                        LanguageMenu(),
+                        new Button
+                        {
+                            Class = "pg-btn pg-theme",
+                            Role = Role.Switch,
+                            Attributes = { ["aria-checked"] = dark ? "true" : "false" },
+                            AriaLabel = dark ? T("Light theme", "浅色主题") : T("Dark theme", "深色主题"),
+                            Style = dark ? "justify-content:flex-end;" : "justify-content:flex-start;",
+                            Children = [new Div { Class = "pg-knob", Children = [new Icon(dark ? LucideIcons.Moon : LucideIcons.Sun) { Size = "13px" }] }],
+                            OnClick = _ => _dark.Value = !dark,
+                        },
+                        new Div { Class = "pg-separator" },
+                        Symbol("GitHub", PlaygroundIcons.GitHub, () => Open("https://github.com/AwAUI/AwA.Bloub")),
+                        Symbol("X", PlaygroundIcons.X, () => Open("https://x.com/awauihub")),
                     ],
                 },
-                BuildBannerStrip(panelBg, border),
             ],
         };
-
-        var controls = new Div
-        {
-            Style = $"width: 440px; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px; background: {panelBg}; border-left: 1px solid {border}; color: {fg};",
-            Children =
-            [
-                new Div
-                {
-                    Style = "display: flex; align-items: center; justify-content: space-between;",
-                    Children =
-                    [
-                        new Text("AwA.Bloub Playground") { Style = $"font-size: 18px; font-weight: 700; color: {fg};" },
-                        PillButton(dark ? "Light Theme" : "Dark Theme", false, dark, () => _theme.Value = dark ? BloubTheme.Light : BloubTheme.Dark),
-                    ],
-                },
-                Section("Material", dark, muted, BuildMaterialButtons(dark)),
-                Section("Shape", dark, muted, BuildShapeButtons(dark)),
-                Section("Color", dark, muted, BuildColorButtons(dark)),
-                Section("Expression", dark, muted, BuildExpressionButtons(dark)),
-                Section("View", dark, muted, BuildViewButtons(dark)),
-                Section("State (Continuous)", dark, muted, BuildStateButtons(dark)),
-                Section("Actions (One-Shot)", dark, muted, BuildActionButtons(dark)),
-                Section("Playback", dark, muted, BuildPlaybackButtons(dark)),
-            ],
-        };
-
-        return new Div
-        {
-            Style = $"width: 100%; height: 100%; display: flex; flex-direction: row; background: {pageBg}; color: {fg}; font-family: system-ui, -apple-system, sans-serif;",
-            Children = [stage, controls],
-        };
-    }
-
-    private Node BuildBannerStrip(string panelBg, string border)
-    {
-        return new Div
-        {
-            Style = $"display: flex; flex-direction: row; align-items: center; gap: 18px; padding: 14px 22px; border-radius: 20px; background: {panelBg}; border: 1px solid {border};",
-            Children =
-            [
-                new BloubBot { Shape = BloubShapeId.Cloud, Color = BloubColorId.Blue, Material = BloubMaterialId.Flat, Size = 78, Theme = _theme.Value, Follow = true },
-                new BloubBot { Shape = BloubShapeId.Octopus, Color = BloubColorId.Orange, Expression = BloubExpressionId.Smile, Material = BloubMaterials.Plush(true), Size = 78, Theme = _theme.Value },
-                new BloubBot { Shape = BloubShapeId.Ghost, Color = BloubColorId.Ink, Expression = BloubExpressionId.Curious, Material = BloubMaterialId.Sticker, Size = 78, Theme = _theme.Value },
-                new BloubBot { Shape = BloubShapeId.Squircle, Color = BloubColorId.Turquoise, Material = BloubMaterialId.Matrix, Size = 78, Theme = _theme.Value },
-            ],
-        };
-    }
-
-    private static Node Section(string title, bool dark, string muted, List<Node> items)
-    {
-        return new Div
-        {
-            Style = "display: flex; flex-direction: column; gap: 8px;",
-            Children =
-            [
-                new Text(title) { Style = $"font-size: 12px; font-weight: 600; color: {muted}; text-transform: uppercase;" },
-                new Div
-                {
-                    Style = "display: flex; flex-wrap: wrap; gap: 6px;",
-                    Children = [.. items],
-                },
-            ],
-        };
-    }
-
-    private static Node PillButton(string label, bool active, bool dark, Action onClick)
-    {
-        string bg = active
-            ? (dark ? "#3b82f6" : "#151822")
-            : (dark ? "#222635" : "#eef0f6");
-        string fg = active
-            ? "#ffffff"
-            : (dark ? "#d6dae6" : "#222735");
-        return new Button
-        {
-            Style = $"padding: 5px 10px; border-radius: 8px; border: none; font-size: 12px; font-weight: 500; cursor: pointer; background: {bg}; color: {fg};",
-            OnClick = _ => onClick(),
-            Children = [new Text(label)],
-        };
-    }
-
-    private List<Node> BuildMaterialButtons(bool dark)
-    {
-        var list = new List<Node>();
-        foreach (var m in BloubMaterials.All)
-        {
-            var id = m;
-            list.Add(PillButton(id.ToString(), _material.Value == id, dark, () => _material.Value = id));
-        }
-        if (_material.Value == BloubMaterialId.Plush)
-        {
-            list.Add(PillButton(_plushBrush.Value ? "Brush: ON" : "Brush: OFF", _plushBrush.Value, dark, () => _plushBrush.Value = !_plushBrush.Value));
-        }
-        return list;
-    }
-
-    private List<Node> BuildShapeButtons(bool dark)
-    {
-        var list = new List<Node>();
-        foreach (var s in BloubShapes.All)
-        {
-            var id = s.Id;
-            list.Add(PillButton(id.ToString(), _shape.Value == id, dark, () => _shape.Value = id));
-        }
-        return list;
-    }
-
-    private List<Node> BuildColorButtons(bool dark)
-    {
-        var list = new List<Node>
-        {
-            PillButton("Default", _color.Value is null, dark, () => _color.Value = null),
-        };
-        foreach (var c in BloubColors.All)
-        {
-            var id = c.Id;
-            list.Add(PillButton(id.ToString(), _color.Value == id, dark, () => _color.Value = id));
-        }
-        return list;
-    }
-
-    private List<Node> BuildExpressionButtons(bool dark)
-    {
-        var list = new List<Node>();
-        foreach (var e in BloubExpressions.All)
-        {
-            var id = e.Id!.Value;
-            list.Add(PillButton(id.ToString(), _expression.Value == id, dark, () => _expression.Value = id));
-        }
-        return list;
-    }
-
-    private List<Node> BuildViewButtons(bool dark)
-    {
-        var list = new List<Node>();
-        foreach (var v in Enum.GetValues<BloubView>())
-        {
-            var view = v;
-            list.Add(PillButton(view.ToString(), _view.Value == view, dark, () => _view.Value = view));
-        }
-        return list;
-    }
-
-    private List<Node> BuildStateButtons(bool dark)
-    {
-        var list = new List<Node>();
-        foreach (var st in BloubStates.All)
-        {
-            var id = st.Id;
-            list.Add(PillButton(id.ToString(), _state.Value == id, dark, () => _state.Value = id));
-        }
-        return list;
-    }
-
-    private List<Node> BuildActionButtons(bool dark)
-    {
-        var list = new List<Node>();
-        foreach (var act in BloubActions.All)
-        {
-            var id = act.Id;
-            list.Add(PillButton(id.ToString(), false, dark, () => _heroBot?.Play(id)));
-        }
-        return list;
-    }
-
-    private List<Node> BuildPlaybackButtons(bool dark)
-    {
-        return
-        [
-            PillButton(_follow.Value ? "Follow: ON" : "Follow: OFF", _follow.Value, dark, () => _follow.Value = !_follow.Value),
-            PillButton(_paused.Value ? "Resume" : "Pause", _paused.Value, dark, () => _paused.Value = !_paused.Value),
-            PillButton("Replay", false, dark, () => _heroBot?.Replay()),
-            PillButton("128px", MathF.Abs(_size.Value - 128f) < 1f, dark, () => _size.Value = 128f),
-            PillButton("200px", MathF.Abs(_size.Value - 200f) < 1f, dark, () => _size.Value = 200f),
-            PillButton("280px", MathF.Abs(_size.Value - 280f) < 1f, dark, () => _size.Value = 280f),
-            PillButton("320px", MathF.Abs(_size.Value - 320f) < 1f, dark, () => _size.Value = 320f),
-        ];
     }
 }

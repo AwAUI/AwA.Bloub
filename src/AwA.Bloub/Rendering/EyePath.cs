@@ -6,14 +6,14 @@ using System.Runtime.CompilerServices;
 namespace AwA.Bloub.Rendering;
 
 /// <summary>Projects four eye edges at a time. Prepared once before drawing the rows of an eye.</summary>
-internal sealed class EyePath
+internal sealed class EyePath(bool fullContour = false)
 {
-    // Both materials use alternating points of the 80-point outline.
-    private const int Step = 2;
+    // Matrix samples individual diodes against all 80 edges. Plush uses a
+    // coarser outline for its softer eyes.
+    private readonly int _step = fullContour ? 1 : 2;
     private const int Lanes = 4;
-    private const int PointsPerGroup = Step * Lanes;
     private readonly Edges[] _groups = ShaderMath.UseVectorMath
-        ? new Edges[(BloubConstants.MaxPathPoints + PointsPerGroup - 1) / PointsPerGroup] : [];
+        ? new Edges[(BloubConstants.MaxPathPoints - 1) / (fullContour ? Lanes : 2 * Lanes) + 1] : [];
     private readonly float[] _scalarX = ShaderMath.UseVectorMath ? [] : new float[BloubConstants.MaxPathPoints];
     private readonly float[] _scalarY = ShaderMath.UseVectorMath ? [] : new float[BloubConstants.MaxPathPoints];
     private int _groupCount, _scalarCount;
@@ -21,6 +21,7 @@ internal sealed class EyePath
     private struct Edges
     {
         public Vector4 X, Y, EndY, Dx, Dy, LengthSquared;
+        public float MinX, MaxX, MinY, MaxY;
     }
 
     public float MinX { get; private set; }
@@ -61,14 +62,17 @@ internal sealed class EyePath
             return n;
         }
 
-        _groupCount = (n + PointsPerGroup - 1) / PointsPerGroup;
-        var last = points[(n - 1) / Step * Step];
+        int pointsPerGroup = _step * Lanes;
+        _groupCount = (n + pointsPerGroup - 1) / pointsPerGroup;
+        var last = points[(n - 1) / _step * _step];
         for (int j = 0; j < _groupCount; j++)
         {
             ref var edges = ref _groups[j];
+            edges.MinX = edges.MaxX = (float)last.X;
+            edges.MinY = edges.MaxY = (float)last.Y;
             for (int k = 0; k < Lanes; k++)
             {
-                int i = j * PointsPerGroup + k * Step;
+                int i = j * pointsPerGroup + k * _step;
                 // An incomplete group repeats its endpoint, adding no ray crossings.
                 var next = i < n ? points[i] : last;
                 edges.X[k] = (float)last.X;
@@ -76,6 +80,10 @@ internal sealed class EyePath
                 edges.EndY[k] = (float)next.Y;
                 edges.Dx[k] = (float)next.X - (float)last.X;
                 edges.Dy[k] = (float)next.Y - (float)last.Y;
+                edges.MinX = MathF.Min(edges.MinX, (float)next.X);
+                edges.MinY = MathF.Min(edges.MinY, (float)next.Y);
+                edges.MaxX = MathF.Max(edges.MaxX, (float)next.X);
+                edges.MaxY = MathF.Max(edges.MaxY, (float)next.Y);
                 last = next;
             }
             edges.LengthSquared = Vector4.MaxNative(edges.Dx * edges.Dx + edges.Dy * edges.Dy, new Vector4(ShaderMath.MinEdgeSquared));
@@ -87,7 +95,7 @@ internal sealed class EyePath
     public float Distance(float x, float y, out float nx, out float ny)
     {
         if (!ShaderMath.UseVectorMath)
-            return ShaderMath.DistanceToPath(_scalarX, _scalarY, _scalarCount, x, y, out nx, out ny, Step);
+            return ShaderMath.DistanceToPath(_scalarX, _scalarY, _scalarCount, x, y, out nx, out ny, _step);
 
         var qx = new Vector4(x);
         var qy = new Vector4(y);
@@ -99,6 +107,15 @@ internal sealed class EyePath
         for (int i = 0; i < _groupCount; i++)
         {
             ref readonly var e = ref _groups[i];
+            // A group outside the ray cannot change parity. Any one lane
+            // provides a conservative upper bound on the best distance.
+            float gapY = MathF.Max(e.MinY - y, y - e.MaxY);
+            if (gapY > 0 || x > e.MaxX)
+            {
+                float gapX = MathF.Max(0, MathF.Max(e.MinX - x, x - e.MaxX));
+                gapY = MathF.Max(0, gapY);
+                if (gapX * gapX + gapY * gapY > nearest.X) continue;
+            }
             Vector4 vx = qx - e.X;
             Vector4 vy = qy - e.Y;
             Vector4 t = Vector4.ClampNative((vx * e.Dx + vy * e.Dy) / e.LengthSquared, Vector4.Zero, Vector4.One);

@@ -10,8 +10,8 @@
     <ProjectReference Include="../../src/AwA.Bloub/AwA.Bloub.csproj" />
     <PackageReference Include="AwAUI.Desktop.App" />
     <PackageReference Include="AwAUI.DevTools" />
-    <PackageReference Include="AwAUI.Controls" />
     <PackageReference Include="AwAUI.Tailwind" />
     <PackageReference Include="AwAUI.UI" />
   </ItemGroup>
+  <Import Project="Playground.Shared.props" />
 </Project>

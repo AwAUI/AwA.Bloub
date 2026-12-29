@@ -2,7 +2,7 @@
 
 [English](README.md) · **[在线 NetWasm 交互体验](https://awaui.com/bloub)** · [AwAUI 官方文档](https://awaui.com/zh-CN/docs/bloub)
 
-基于纯 C# [AwAUI](https://github.com/AwAUI/AwAUI) 实现的 [meowsora/bloub](https://github.com/meowsora/bloub) 完整组件库 —— 提供 100% API 与视觉对等的动画 AI Agent 形象组件。零反射、全面兼容 NativeAOT / IL Trimming，支持 **桌面端（Windows / macOS / Linux）**、**浏览器（NetWasm + WebGL2）** 以及 **移动端 / 鸿蒙 HarmonyOS**。
+基于纯 C# [AwAUI](https://github.com/AwAUI/AwAUI) 实现的 [meowsora/bloub](https://github.com/meowsora/bloub) 完整组件库 —— 为 AI Agent 提供带动画的头像。零反射、全面兼容 NativeAOT / IL Trimming，支持 **桌面端（Windows / macOS / Linux）**、**浏览器（NetWasm + WebGL2）** 以及 **移动端 / 鸿蒙 HarmonyOS**。
 
 ![AwA.Bloub 渲染效果：扁平蓝色云朵、橙色毛绒章鱼、全息贴纸幽灵与青绿色 LED 点阵方圆](.github/bloub.png)
 
@@ -16,9 +16,9 @@
 
 ## 核心特性
 
-- **14 种有机造型**：`Cloud`、`Star`、`Hex`、`Clover`、`Squircle`、`Ghost`、`Sparkle`、`Octopus`、`Drop`、`Teardrop`、`Puddle`、`Pebble`、`Sprout`、`Gem`（512 采样点精确 SVG 三次贝塞尔轮廓）。
-- **11 套明暗自适应配色**：`Blue`、`Slate`、`Turquoise`、`Violet`、`Magenta`、`Coral`、`Orange`、`Amber`、`Green`、`Indigo`、`Pink`，自动区分浅色与深色主题下的主体与眼睛色彩。
-- **9 种表情 & 4 种视角**：`Natural`、`Happy`、`Warm`、`Surprised`、`Curious`、`Sad`、`Puzzled`、`Wry`、`Suspicious`；视角支持 `Auto`、`Front`、`Side`、`Tilt`，并按组件尺寸自动进行光学微调。
+- **14 种造型**包括 `Circle`、`Triangle`、`Diamond`、`Squircle`、`Capsule`、`Hexagon`、`Pebble`、`Cloud`、`Droplet`、`Ghost`、`Spark`、`Pentagon`、`Octopus`、`Flower`。
+- **11 种明暗自适应配色**包括 `Ink`、`Brown`、`Red`、`Orange`、`Amber`、`Green`、`Turquoise`、`Blue`、`Purple`、`Pink`、`Gray`。
+- **9 种表情**包括 `Natural`、`Focus`、`Curious`、`Unsure`、`Smile`、`Surprise`、`Concern`、`Firm`、`Drowsy`。视线选项有 `Auto`、`Center`、`Up`、`Side`。
 - **6 种持续状态**：`Idle`（待机）、`Listen`（聆听）、`Think`（思考）、`Work`（处理）、`Speak`（说话）、`Sleep`（休眠）。
 - **10 种一次性手势动作**：`Nod`、`Shake`、`Tilt`、`Glance`、`Startle`、`Hop`、`Laugh`、`Wink`、`Peek`、`Stretch`。
 - **4 种内置材质 + 自定义材质**：
@@ -26,8 +26,8 @@
   - `Plush` — 多层 SIMD Mipmap 绒毛底图 + 10,800 根实时护毛 + 毛毡质感眼睛，支持鼠标/触摸拖拽梳毛与按压回弹（`brush: true`）。
   - `Sticker` — 随视角与倾角变色的全息镭射贴纸，带模切白边、折角卷边与闪烁星芒。
   - `Matrix` — LED 点阵像素屏，按物理尺寸自适应像素间距并呈现微透镜高光与余辉。
-- **语音能量 & 文本流同步**：支持实时传入音频 RMS 振幅（`Voice` `0..1`）或流式输出文本（`Speech`），自动驱动自然口型与说话韵律。
-- **完整自定义扩展**：提供 `BloubShapes.Define`、`BloubColors.Define`、`BloubExpressions.Define`、`BloubStates.Define`、`BloubActions.Define`、`BloubMaterials.Custom`。
+- **语音与节奏**通过 `Level` 接收归一化音量，通过 `Speech` 接收音频时间和重音时间点。
+- **完整自定义扩展**：提供 `BloubShapes.Define`、`BloubColors.Define`、`BloubExpressions.Define`、`BloubStates.Define`、`BloubActions.Define`、`BloubMaterials.Define`。
 - **极限 60fps 性能**：每个 `UIRoot` 共享锁步 `BloubScheduler`、256×256 缓存轮廓 SDF、LUT 加速着色数学、零 DOM 重建渲染循环。
 
 ## 包结构
@@ -51,50 +51,42 @@ using AwAUI.UI;
 public sealed class AgentAvatar : Component
 {
     public bool IsThinking { get; set; }
-    private BloubBot? _bot;
+    private IBloubBotHandle? _bot;
 
-    protected override Node Build()
+    private void Bind(IBloubBotHandle? handle) => _bot = handle;
+
+    protected override Node Build() => new BloubBot
     {
-        var bot = new BloubBot
-        {
-            Shape = BloubShapeId.Cloud,
-            Material = BloubMaterials.Plush(brush: true),
-            Color = BloubColorId.Orange,
-            Expression = BloubExpressionId.Natural,
-            State = IsThinking ? BloubStateId.Think : BloubStateId.Idle,
-            Theme = BloubTheme.Light,
-            Size = 128,
-            Follow = true,
-            OnClick = _ => _bot?.Play(BloubActionId.Wink),
-        };
-        _bot = bot;
-        return bot;
-    }
+        HandleRef = Bind,
+        Shape = BloubShapeId.Flower,
+        Material = BloubMaterialId.Matrix,
+        Color = BloubColorId.Ink,
+        Expression = BloubExpressionId.Natural,
+        State = IsThinking ? BloubStateId.Think : BloubStateId.Idle,
+        Theme = BloubTheme.Dark,
+        Size = 128,
+        Follow = !IsThinking,
+        OnClick = _ => _bot?.Play(BloubActionId.Wink),
+    };
 }
 ```
 
-### 2. 触发手势与语音 / 流式文本同步
+### 2. 手势方向与语音节奏
+
+`HandleRef` 在组件挂载后返回当前播放器，卸载时传入 `null`。在事件回调中调用 `_bot?.Play(BloubActionId.Glance, ActionDirection.Left)` 即可向左侧看。只有 Shake、Glance 和 Peek 接受左右方向，省略方向会自动选边。可通过 `ActionInfo.Direction` 查看各动作的自动选边规则。
+
+一帧内多次调用 `Play` 时，最后一个动作生效。暂停或休眠时会忽略新动作。`_bot?.Replay()` 会取消当前动作并重置时钟，保留组件的 `Paused` 设置。Playground 中的重播按钮还会解除暂停。
+
+自定义手势播放时抛出异常，当前头像会停止并通过 `OnRenderStatus` 报告 `BloubRenderStatus.Error`，其他头像继续播放。调用 `Replay()` 或播放一个有效手势即可恢复。
+
+语音强度取值为 0 到 1，可选的音频位置和重音时间点均以秒为单位。
 
 ```csharp
-// 随时触发一次性动作
-bot.Play(BloubActionId.Nod);
-bot.Play(BloubActionId.Laugh);
-bot.Play(BloubActionId.Startle);
-
-// 通过实时语音振幅（0..1）驱动说话节奏
 var speakingBot = new BloubBot
 {
-    Shape = BloubShapeId.Octopus,
     State = BloubStateId.Speak,
-    Voice = currentAudioLevel,
-};
-
-// 或直接绑定 AI 流式输出文本
-var streamingBot = new BloubBot
-{
-    Shape = BloubShapeId.Ghost,
-    State = BloubStateId.Speak,
-    Speech = currentAssistantTranscript,
+    Level = 0.6,
+    Speech = new SpeechTiming { Time = 0.32, Accents = [0.5, 1.2] },
 };
 ```
 
@@ -119,22 +111,27 @@ Frame frame = engine.Sample(now: 1.16, size: 128);
 
 | 成员 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `Shape` | `ShapeValue` | `BloubShapeId.Cloud` | 内置造型或 `BloubShapes.Define` 自定义造型。 |
+| `Shape` | `ShapeValue` | `BloubShapeId.Circle` | 内置造型或 `BloubShapes.Define` 自定义造型。 |
 | `Material` | `MaterialValue` | `BloubMaterialId.Flat` | `Flat`、`Plush` / `BloubMaterials.Plush(brush)`、`Sticker`、`Matrix` 或自定义材质。 |
 | `Color` | `ColorValue?` | `null`（跟随造型默认） | 内置 `BloubColorId` 或 `BloubColors.Define` 自定义配色。 |
 | `Expression` | `ExpressionValue` | `BloubExpressionId.Natural` | 表情预设或自定义表情。 |
-| `View` | `BloubView` | `BloubView.Auto` | 观察视角（`Auto`、`Front`、`Side`、`Tilt`）。 |
+| `View` | `ViewValue` | `BloubView.Auto` | 观察视角（`Auto`、`Center`、`Up`、`Side`）。 |
 | `State` | `StateValue` | `BloubStateId.Idle` | 持续动画状态（`Idle`、`Listen`、`Think`、`Work`、`Speak`、`Sleep` 或自定义）。 |
 | `Theme` | `BloubTheme` | `BloubTheme.Light` | 配色主题（`Light` / `Dark`）。 |
-| `Size` | `float` | `120` | 组件宽高（CSS 像素）。 |
-| `Follow` | `bool` | `true` | 是否开启指针视线追踪。 |
+| `Size` | `float` | `320` | 组件宽高（CSS 像素）。 |
+| `Follow` | `bool` | `false` | 是否开启指针视线追踪。 |
 | `Paused` | `bool` | `false` | 冻结时间推进并保持当前姿态。 |
-| `Voice` | `double?` | `null` | 实时音频能量（`0..1`）。 |
-| `Speech` | `string?` | `null` | 流式文本，自动提取说话重音与停顿。 |
-| `OnClick` | `Action<PointerEventArgs>?` | `null` | 点击回调。 |
-| `Play(action)` | `void` | — | 播放一次性动作（`BloubActionId` 或自定义动作）。 |
+| `Level` | `double?` | `null` | 倾听和说话时的语音强度。 |
+| `Speech` | `SpeechTiming?` | `null` | 音频位置、重音时间点和结束标记。 |
+| `OnClick` | `Action<PointerEvent>?` | `null` | 点击回调。 |
+| `OnRenderStatus` | `Action<BloubRenderStatus, Exception?>?` | `null` | 报告渲染状态变化和播放失败的原因。 |
+| `HandleRef` | `Action<IBloubBotHandle?>?` | `null` | 挂载时接收播放器，卸载时清空。 |
+| `Play(action, direction = null)` | `void` | — | 请求播放内置或自定义手势。 |
+| `Replay()` | `void` | — | 重置播放进度和材质状态。 |
 
 ## 构建与运行
+
+桌面端和 NetWasm 示例默认展示深色主题的 128 px 点阵花朵，状态为思考。桌面端使用 `--light`，浏览器使用 `?theme=light` 可切换为浅色主题。窗口宽度小于 960 px 时，点击 **Avatar settings** 打开设置面板。
 
 ```bash
 # 编译与测试

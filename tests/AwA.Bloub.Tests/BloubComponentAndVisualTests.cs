@@ -11,8 +11,169 @@ using AwAUI.UI;
 
 namespace AwA.Bloub.Tests;
 
-public sealed class BloubComponentAndVisualTests
+public sealed partial class BloubComponentAndVisualTests
 {
+    private sealed class AvatarHost : Component
+    {
+        public readonly State<BloubShapeId> Shape = new(BloubShapeId.Circle);
+        public readonly State<bool> Paused = new(false);
+        public IBloubBotHandle? Player { get; private set; }
+
+        private void SetPlayer(IBloubBotHandle? player) => Player = player;
+
+        protected override Node Build() => new BloubBot
+        {
+            HandleRef = SetPlayer, Shape = Shape.Value, Paused = Paused.Value, Size = 128,
+        };
+    }
+
+    [Fact]
+    public void PlaybackHandle_ControlsTheMountedAvatarAfterParentUpdates()
+    {
+        var host = new AvatarHost();
+        using (var h = CreateHarness(128, 128, host))
+        {
+            var player = Assert.IsType<BloubBot>(host.Player);
+            host.Shape.Value = BloubShapeId.Flower;
+            h.RunFrames();
+            Assert.Same(player, host.Player);
+            Assert.Equal((ShapeValue)BloubShapeId.Flower, player.Shape);
+
+            // A burst between frames should play only the last requested gesture.
+            host.Player!.Replay();
+            host.Player.Play(BloubActionId.Hop);
+            host.Player.Play(BloubActionId.Glance, ActionDirection.Left);
+            player.StepSimulation(0);
+            player.StepSimulation(0.25);
+            var reference = BloubEngine.Create(new EngineOptions { Shape = BloubShapeId.Flower });
+            reference.Play(BloubActionId.Glance, 0, ActionDirection.Left);
+            var pose = reference.Sample(0.25, 128);
+            Assert.Equal(pose.Transform, player.LastFrame!.Transform);
+            Assert.Equal(pose.Eyes[0].Points, player.LastFrame.Eyes[0].Points);
+
+            host.Paused.Value = true;
+            h.RunFrames();
+            host.Player.Play(BloubActionId.Laugh);
+            player.StepSimulation(1);
+            Assert.Equal(pose.Transform, player.LastFrame.Transform);
+            host.Paused.Value = false;
+            h.RunFrames();
+            host.Player.Replay();
+            Assert.Equal(0, player.PlaybackClock);
+        }
+        Assert.Null(host.Player);
+    }
+
+    [Fact]
+    public void BrokenGesture_ReportsAnErrorWithoutStoppingOtherAvatars()
+    {
+        var statuses = new List<BloubRenderStatus>();
+        Exception? failure = null;
+        var player = new BloubBot
+        {
+            Size = 64,
+            OnRenderStatus = (status, error) =>
+            {
+                statuses.Add(status);
+                if (error is not null) failure = error;
+            },
+        };
+        var neighbor = new BloubBot { Size = 64 };
+        using var h = CreateHarness(128, 64, new Div { Style = "display:flex;", Children = [player, neighbor] });
+        player.Play(BloubActions.Define(new ActionOptions
+        {
+            Duration = 1, Pose = (_, _) => throw new InvalidOperationException("bad pose"),
+        }));
+        h.Clock.Advance(TimeSpan.FromMilliseconds(128));
+        h.RunFrames();
+        Assert.IsType<InvalidOperationException>(failure);
+        Assert.True(neighbor.PlaybackClock > .1);
+        player.Replay();
+        player.Play(BloubActionId.Wink);
+        h.Clock.Advance(TimeSpan.FromMilliseconds(160));
+        h.RunFrames();
+        Assert.True(player.PlaybackClock > .1);
+        Assert.True(player.LastFrame!.Eyes[1].Height < player.LastFrame.Eyes[0].Height);
+        Assert.Equal([BloubRenderStatus.Ready, BloubRenderStatus.Error, BloubRenderStatus.Ready], statuses);
+    }
+
+    [Fact]
+    public void BrokenGesture_BeforeFirstPaintCanRecoverWithAValidAction()
+    {
+        Exception? failure = null;
+        var broken = BloubActions.Define(new ActionOptions
+        {
+            Duration = 1, Pose = (_, _) => throw new InvalidOperationException("bad pose"),
+        });
+        var player = new BloubBot
+        {
+            Size = 64,
+            HandleRef = handle => handle?.Play(broken),
+            OnRenderStatus = (_, error) => failure ??= error,
+        };
+        using var h = CreateHarness(64, 64, player);
+        using var firstPaint = h.RenderBitmap(Color.Parse("#0a0a0a"));
+        h.Clock.Advance(TimeSpan.FromMilliseconds(32));
+        Assert.IsType<InvalidOperationException>(failure);
+        player.Play(BloubActionId.Wink);
+        h.Clock.Advance(TimeSpan.FromMilliseconds(160));
+        h.RunFrames();
+        Assert.True(player.LastFrame!.Eyes[1].Height < player.LastFrame.Eyes[0].Height);
+    }
+
+    [Fact]
+    public void GestureDirection_UsesMouseAndPenButIgnoresTouch()
+    {
+        Frame Sample(PointerType? device, ActionDirection? direction = null)
+        {
+            var player = new BloubBot { Size = 128, Follow = true };
+            using var h = CreateHarness(128, 128, player);
+            if (device.HasValue)
+            {
+                h.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Move, device.Value, 1,
+                    new Point(8, 64), PointerButtons.None, PointerButtons.None, KeyModifiers.None, h.Clock.Now));
+            }
+            player.Play(BloubActionId.Peek, direction);
+            player.StepSimulation(0);
+            player.StepSimulation(0.35);
+            return player.LastFrame!;
+        }
+
+        // Keep pointer lean identical when comparing an explicit side to Auto.
+        var left = Sample(PointerType.Mouse, ActionDirection.Left);
+        var right = Sample(PointerType.Mouse, ActionDirection.Right);
+        Assert.NotEqual(left.Transform, right.Transform);
+        Assert.Equal(left.Transform, Sample(PointerType.Mouse).Transform);
+        Assert.Equal(left.Transform, Sample(PointerType.Pen).Transform);
+        Assert.Equal(Sample(null).Transform, Sample(PointerType.Touch).Transform);
+    }
+
+    [Fact]
+    public void AutoDirection_UsesTheCurrentBoundsAfterResizing()
+    {
+        Frame Peek(bool moveAfterResize)
+        {
+            var bot = new BloubBot { Size = 128, Follow = true };
+            var host = new Div { Style = "display:flex; width:100%; justify-content:center;", Children = [bot] };
+            using var h = CreateHarness(256, 128, host);
+            void Move() => h.Root.Input.DispatchPointer(new RawPointerEvent(RawPointerEventType.Move, PointerType.Mouse,
+                1, new Point(98, 64), PointerButtons.None, PointerButtons.None, KeyModifiers.None, h.Clock.Now));
+            // The pointer starts over the left eye and ends up over the right one.
+            Move();
+            h.Pipeline.SetViewport(new Size(128, 128), 1);
+            h.RunFrames();
+            if (moveAfterResize) Move();
+            bot.Play(BloubActionId.Peek);
+            bot.StepSimulation(0);
+            bot.StepSimulation(BloubActions.All[(int)BloubActionId.Peek].PosterFor());
+            return bot.LastFrame!;
+        }
+
+        var refreshed = Peek(true);
+        Assert.True(refreshed.Transform.X > 0);
+        Assert.Equal(refreshed.Transform, Peek(false).Transform);
+    }
+
     [Fact]
     public void BloubBot_AnimatesAt60FpsWithZeroDomRebuilds()
     {
@@ -78,6 +239,38 @@ public sealed class BloubComponentAndVisualTests
         _ = h2.RenderBitmap(Color.White);
         Assert.NotNull(reported);
         Assert.Equal(BloubMaterialErrorPhase.Draw, reported!.Phase);
+    }
+
+    [Fact]
+    public void MatrixFlower_MatchesWebGlHighlightsAtDoubleDensity()
+    {
+        var bot = new BloubBot
+        {
+            Shape = BloubShapeId.Flower, Material = BloubMaterialId.Matrix,
+            Color = BloubColorId.Ink, Theme = BloubTheme.Dark,
+            State = BloubStateId.Think, Size = 128,
+        };
+        var stage = new Div { Style = "width:128px; height:128px; background:#0a0a0a;", Children = [bot] };
+        using var h = CreateHarness(128, 128, stage, scale: 2);
+        h.Clock.Advance(TimeSpan.FromMilliseconds(16));
+        using var bitmap = h.RenderBitmap(Color.Parse("#0a0a0a"));
+
+        // meowsora/bloub 5e83926, WebGL 2, 16 ms. Allow for 8-bit rounding and
+        // interpolation of the cached distance grid at the edge of the bezel.
+        void Pixel(int x, int y, int red, int green, int blue)
+        {
+            var pixel = bitmap.GetPixel(x, y);
+            Assert.InRange(pixel.R * 255, red - 4, red + 4);
+            Assert.InRange(pixel.G * 255, green - 4, green + 4);
+            Assert.InRange(pixel.B * 255, blue - 4, blue + 4);
+        }
+
+        Pixel(0, 0, 10, 10, 10);
+        Pixel(107, 38, 222, 255, 255);
+        Pixel(128, 195, 114, 131, 160);
+        Pixel(94, 114, 223, 248, 255);
+        Pixel(137, 104, 229, 248, 255);
+        Pixel(145, 179, 33, 46, 60);
     }
 
     [Fact]
@@ -326,10 +519,10 @@ public sealed class BloubComponentAndVisualTests
         return count;
     }
 
-    private static TestHarness CreateHarness(float width, float height, Node node, float scale = 1f)
+    private static TestHarness CreateHarness(float width, float height, Node node, float scale = 1f,
+        FontCollection? fonts = null)
     {
-        var fonts = new FontCollection();
-        var textEngine = new DefaultTextEngine(fonts);
+        var textEngine = new DefaultTextEngine(fonts ?? new FontCollection());
         var pipeline = new RenderPipeline(textEngine) { IncludeAppStyleSheets = true };
         pipeline.SetViewport(new Size(width, height), scale);
         var clock = new ManualUIClock();

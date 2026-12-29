@@ -89,7 +89,8 @@ internal sealed class BloubScheduler
         }
         _snapshot.Clear();
 
-        if (_subscribers.Count > 0)
+        // A status callback may have already restarted playback during this tick.
+        if (_subscribers.Count > 0 && _timer is null)
         {
             _timer = clock.Schedule(FrameInterval, _onTick);
         }

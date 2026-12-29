@@ -119,7 +119,7 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
     private BodySdfCache? _transitionSdf;
     private int _bitmapSize;
     private long _lastRenderVersion = -1;
-    private readonly EyePath[] _eyes = [new(), new()];
+    private readonly EyePath[] _eyes = [new(fullContour: true), new(fullContour: true)];
 
     private static Vector3 ComputeEmission(Rgb color)
     {
@@ -163,6 +163,28 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
         return 1f + LensGain * ShaderMath.FastExpNeg(LensPower * (hx * hx + hy * hy));
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector3 Glass(float px, float py, float edge, in RowCtx c)
+    {
+        float uvx = ShaderMath.Fract(px * c.InvPitch + 0.5f) - 0.5f;
+        float uvy = ShaderMath.Fract(py * c.InvPitch + 0.5f) - 0.5f;
+        float r = MathF.Sqrt(uvx * uvx + uvy * uvy);
+        float cx = px - uvx * c.Pitch;
+        float cy = py - uvy * c.Pitch;
+        float sweep = (Reflection.X * px + Reflection.Y * py) - ReflectionBias - c.Roll;
+        float gLight = ShaderMath.SmoothStep(0f, 1f, sweep) + ReflectionStrength * ShaderMath.FastExpNeg(ReflectionSharpness * sweep * sweep);
+        Vector3 panel = c.PanelBase + new Vector3(GlassReflection * gLight + PanelGlow * ShaderMath.SmoothStep(0f, 1f, -(Reflection.X * px + Reflection.Y * py)));
+        float visible = -edge >= EdgeFalloff ? 1f : ShaderMath.SmoothStep(GlassInset, EdgeFalloff, -edge);
+        float lamp = Disk(r, DiodeRadius, c.GridY) * Lens(uvx, uvy);
+        float contrast = 1f + LampFalloff * (Reflection.X * cx + Reflection.Y * cy);
+        panel += c.SitesBase * (contrast * visible * BloubMath.Lerp(LampCoverage, lamp, c.Sampling));
+        if (-edge < EdgeFalloff)
+        {
+            panel *= BloubMath.Lerp(Recess, 1f, ShaderMath.SmoothStep(0f, EdgeFalloff, -edge));
+        }
+        return panel;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private static void RenderRow(int iy, in RowCtx c)
     {
@@ -173,6 +195,9 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
         float py = (-c.Sin * wx0 + c.Cos * wy) * c.InvScaleY;
         float dpx = c.Cos * c.Pixel * c.InvScaleX;
         float dpy = -c.Sin * c.Pixel * c.InvScaleY;
+        float verticalStep = ((c.BufSize - iy) & 1) == 0 ? 1f : -1f;
+        float rowDx = verticalStep * c.Sin * c.Pixel * c.InvScaleX;
+        float rowDy = verticalStep * c.Cos * c.Pixel * c.InvScaleY;
 
         for (int ix = 0; ix < c.BufSize; ix++, px += dpx, py += dpy)
         {
@@ -193,74 +218,54 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
             float outR, outG, outB, outA;
             if (edge < c.RimZone)
             {
-                float uvx = ShaderMath.Fract(px * c.InvPitch + 0.5f) - 0.5f;
-                float uvy = ShaderMath.Fract(py * c.InvPitch + 0.5f) - 0.5f;
-                float r = MathF.Sqrt(uvx * uvx + uvy * uvy);
-                float cx = px - uvx * c.Pitch;
-                float cy = py - uvy * c.Pitch;
-                float sweep = (Reflection.X * px + Reflection.Y * py) - ReflectionBias - c.Roll;
-                float gLight = ShaderMath.SmoothStep(0f, 1f, sweep) + ReflectionStrength * ShaderMath.FastExpNeg(ReflectionSharpness * sweep * sweep);
-                Vector3 panel = c.PanelBase + new Vector3(GlassReflection * gLight + PanelGlow * ShaderMath.SmoothStep(0f, 1f, -(Reflection.X * px + Reflection.Y * py)));
-                float visible = -edge >= EdgeFalloff ? 1f : ShaderMath.SmoothStep(GlassInset, EdgeFalloff, -edge);
-                float lamp = Disk(r, DiodeRadius, c.GridY) * Lens(uvx, uvy);
-                float contrast = 1f + LampFalloff * (Reflection.X * cx + Reflection.Y * cy);
-                panel += c.SitesBase * (contrast * visible * BloubMath.Lerp(LampCoverage, lamp, c.Sampling));
-                if (-edge < EdgeFalloff)
-                {
-                    panel *= BloubMath.Lerp(Recess, 1f, ShaderMath.SmoothStep(0f, EdgeFalloff, -edge));
-                }
+                Vector3 panel = Glass(px, py, edge, in c);
                 outR = panel.X; outG = panel.Y; outB = panel.Z; outA = 1f;
             }
             else
             {
-                edge = c.Sdf.SampleWithGradient(px, py, out float gbx, out float gby);
-                float gsx = c.Cos * gbx * c.InvScaleX - c.Sin * gby * c.InvScaleY;
-                float gsy = c.Sin * gbx * c.InvScaleX + c.Cos * gby * c.InvScaleY;
-                float nLen = MathF.Sqrt(gsx * gsx + gsy * gsy);
-                if (nLen < ShaderMath.AngleEpsilon) nLen = ShaderMath.AngleEpsilon;
-                float nx = gsx / nLen;
-                float ny = gsy / nLen;
-
-                float facing = nx * Light.X + ny * Light.Y;
-                float light = BezelShade + EdgeLight * (0.5f + 0.5f * facing) + Glint * ShaderMath.FastPow16(MathF.Abs(facing));
-                Vector3 finish = c.MetalBase * (light + Graze * MathF.Abs(facing));
                 float outer = edge - Rim;
-                float trim = ShaderMath.Coverage(outer + Trim, c.LocalPixel) - ShaderMath.Coverage(edge - Trim, c.LocalPixel);
-                finish = Vector3.Min(finish + trim * light * c.MetalBase, Vector3.One);
-
-                float bodyCov = ShaderMath.Coverage(edge, c.LocalPixel);
-                Vector3 color = finish;
-                if (bodyCov > 0f)
-                {
-                    float uvx = ShaderMath.Fract(px * c.InvPitch + 0.5f) - 0.5f;
-                    float uvy = ShaderMath.Fract(py * c.InvPitch + 0.5f) - 0.5f;
-                    float r = MathF.Sqrt(uvx * uvx + uvy * uvy);
-                    float cx = px - uvx * c.Pitch;
-                    float cy = py - uvy * c.Pitch;
-                    float sweep = (Reflection.X * px + Reflection.Y * py) - ReflectionBias - c.Roll;
-                    float gLight = ShaderMath.SmoothStep(0f, 1f, sweep) + ReflectionStrength * ShaderMath.FastExpNeg(ReflectionSharpness * sweep * sweep);
-                    Vector3 panel = c.PanelBase + new Vector3(GlassReflection * gLight + PanelGlow * ShaderMath.SmoothStep(0f, 1f, -(Reflection.X * px + Reflection.Y * py)));
-                    float visible = ShaderMath.SmoothStep(GlassInset, EdgeFalloff, -edge);
-                    float lamp = Disk(r, DiodeRadius, c.GridY) * Lens(uvx, uvy);
-                    float contrast = 1f + LampFalloff * (Reflection.X * cx + Reflection.Y * cy);
-                    panel += c.SitesBase * (contrast * visible * BloubMath.Lerp(LampCoverage, lamp, c.Sampling));
-                    panel *= BloubMath.Lerp(Recess, 1f, ShaderMath.SmoothStep(0f, EdgeFalloff, -edge));
-                    color = Vector3.Lerp(finish, panel, bodyCov);
-                }
-
                 float side = outer;
                 if (outer > -c.LocalPixel && outer < Thickness + ShadowWidth)
                 {
                     float s2 = c.Sdf.Sample(px, py - Thickness) - Rim;
                     if (s2 < side) side = s2;
                 }
-                Vector3 casing = Vector3.Lerp(c.SideColor, finish * Shell, 1f - MathF.Max(0f, ny));
-                color = Vector3.Lerp(casing, color, ShaderMath.Coverage(outer, c.LocalPixel));
                 float mask = ShaderMath.Coverage(side, c.LocalPixel);
                 float shadow = ShadowDepth * (1f - ShaderMath.SmoothStep(-ShadowWidth, ShadowWidth, side));
-                outR = color.X * mask;
-                outG = color.Y * mask;
-                outB = color.Z * mask;
+                // Shadow-only pixels have no color and need no surface normal.
+                outR = outG = outB = 0f;
+                if (mask > 0f)
+                {
+                    // WebGL takes derivatives across screen-aligned 2×2 fragment
+                    // quads. Use the same neighbors, including the inverted Y axis.
+                    float horizontalStep = (ix & 1) == 0 ? 1f : -1f;
+                    float gsx = horizontalStep * (c.Sdf.Sample(px + horizontalStep * dpx, py + horizontalStep * dpy) - edge);
+                    float gsy = verticalStep * (c.Sdf.Sample(px + rowDx, py + rowDy) - edge);
+                    float nLen = MathF.Sqrt(gsx * gsx + gsy * gsy);
+                    if (nLen < ShaderMath.AngleEpsilon) nLen = ShaderMath.AngleEpsilon;
+                    float nx = gsx / nLen;
+                    float ny = gsy / nLen;
+
+                    float facing = nx * Light.X + ny * Light.Y;
+                    float light = BezelShade + EdgeLight * (0.5f + 0.5f * facing) + Glint * ShaderMath.FastPow16(MathF.Abs(facing));
+                    Vector3 finish = c.MetalBase * (light + Graze * MathF.Abs(facing));
+                    float trim = ShaderMath.Coverage(outer + Trim, c.LocalPixel) - ShaderMath.Coverage(edge - Trim, c.LocalPixel);
+                    finish = Vector3.Min(finish + trim * light * c.MetalBase, Vector3.One);
+
+                    float bodyCov = ShaderMath.Coverage(edge, c.LocalPixel);
+                    Vector3 color = finish;
+                    if (bodyCov > 0f)
+                    {
+                        Vector3 panel = Glass(px, py, edge, in c);
+                        color = Vector3.Lerp(finish, panel, bodyCov);
+                    }
+
+                    Vector3 casing = Vector3.Lerp(c.SideColor, finish * Shell, 1f - MathF.Max(0f, ny));
+                    color = Vector3.Lerp(casing, color, ShaderMath.Coverage(outer, c.LocalPixel));
+                    outR = color.X * mask;
+                    outG = color.Y * mask;
+                    outB = color.Z * mask;
+                }
                 outA = mask + (1f - mask) * shadow;
             }
 
@@ -304,7 +309,7 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
         float drawSide = MathF.Min(bounds.Width, bounds.Height);
         if (drawSide <= 0.5f) return;
 
-        int bufSize = ShaderMath.ResolveRenderSize(bounds.Width, bounds.Height, renderScale, qualityFactor: 1.0f, desktopCap: 560, browserCap: 448);
+        int bufSize = ShaderMath.ResolveRenderSize(bounds.Width, bounds.Height, renderScale, qualityFactor: 1.0f, desktopCap: 560, browserCap: 448, minimum: 1);
         if (_bitmap is not null && !_bitmap.IsDisposed && _bitmapSize == bufSize && _lastRenderVersion == renderVersion)
         {
             float cx0 = bounds.X + (bounds.Width - drawSide) * 0.5f;

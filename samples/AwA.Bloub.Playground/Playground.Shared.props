@@ -1,0 +1,9 @@
+<Project>
+  <ItemGroup>
+    <PackageReference Include="AwAUI.Controls" />
+    <PackageReference Include="AwAUI.Icons.Lucide" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Fonts/*.ttf" LogicalName="Playground.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)Playground.css" LogicalName="Playground.css" />
+    <Content Include="$(MSBuildThisFileDirectory)Fonts/*-OFL.txt" Link="Fonts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -103,7 +103,7 @@ public sealed class AvatarEngine
         => _engine.SetState(state.Resolve(), BloubMath.CheckNumber(now, nameof(now)), _level);
 
     public void Play(ActionValue action, double now, ActionDirection? direction = null)
-        => _engine.Play(action.Resolve(), BloubMath.CheckNumber(now, nameof(now)), direction);
+        => _engine.Play(action.Resolve(direction), BloubMath.CheckNumber(now, nameof(now)), direction);
 
     public void SetShape(ShapeValue shape, double now)
         => _engine.SetShape(shape.Resolve().Shape, BloubMath.CheckNumber(now, nameof(now)));

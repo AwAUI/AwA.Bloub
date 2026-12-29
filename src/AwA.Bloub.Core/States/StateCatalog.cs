@@ -40,6 +40,8 @@ public sealed class ActionInfo
     public BloubActionId Id { get; }
     public string Key { get; }
     public double Duration => _clip.Duration;
+    /// <summary>Automatic side selection. Only Shake, Glance and Peek accept a side override.</summary>
+    public DirectionPolicy Direction => _clip.Direction;
 
     internal ActionInfo(BloubActionId id, Clip clip)
     {
@@ -127,8 +129,13 @@ public readonly struct ActionValue : IEquatable<ActionValue>
     public static implicit operator ActionValue(string key) => new(key);
     public static implicit operator ActionValue(CustomAction custom) => new(custom);
 
-    internal Clip Resolve()
+    /// <summary>Validate a gesture request before queuing it for a later display tick.</summary>
+    public void Validate(ActionDirection? direction = null) => Resolve(direction);
+
+    internal Clip Resolve(ActionDirection? direction = null)
     {
+        if (direction is not (null or ActionDirection.Left or ActionDirection.Right))
+            throw new ArgumentOutOfRangeException(nameof(direction));
         if (_id is { } id) return BloubActions.ResolveClip(id);
         if (_key is not null) return BloubActions.ResolveClip(_key);
         if (_custom is not null) return _custom.Clip;
@@ -400,6 +407,8 @@ public static class BloubActions
         BloubMath.CheckNumber(options.Duration, nameof(options.Duration), double.Epsilon);
         BloubMath.CheckNumber(options.Handoff, nameof(options.Handoff), 0.0);
         BloubMath.CheckNumber(options.Takeover, nameof(options.Takeover), 0.0, 1.0);
+        if (options.Direction is not (DirectionPolicy.None or DirectionPolicy.Same or DirectionPolicy.Opposite))
+            throw new ArgumentOutOfRangeException(nameof(options.Direction));
         if (options.ProtectBlink is { } pb)
         {
             BloubMath.CheckNumber(pb.Until, nameof(pb.Until), 0.0, 1.0);

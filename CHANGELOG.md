@@ -4,6 +4,18 @@ All notable changes to **AwA.Bloub** (`AwAUI.Bloub.Core` and `AwAUI.Bloub`) will
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- The desktop and NetWasm playgrounds now share a responsive preview, material thumbnails, playback controls and all ten gestures. Select Auto, Left or Right for Shake, Glance and Peek.
+- `BloubBot.HandleRef` exposes the mounted player across parent updates. `ActionInfo.Direction` describes how each gesture chooses a side.
+
+### Fixed
+- **Matrix** uses the full eye contour and samples adjacent pixels for bezel lighting. Small previews render at their native pixel size.
+- Paused poses stay still across repaints. Disabling pointer tracking also stops the pointer from influencing gesture direction.
+- A failing custom gesture reports an error through `OnRenderStatus` and no longer stops other avatars on the same display clock.
+- The NetWasm playground uses the browser platform's editing shortcuts, including Command+A on macOS.
+
 ## [0.1.2] - 2026-12-29
 
 ### Fixed
@@ -35,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Browser / NetWasm Support**: Browser-safe sequential fallback (`ShaderMath.ParallelFor`) for single-threaded WebAssembly runtimes and standalone `AwA.Bloub.Playground.NetWasm` sample.
 - **NuGet Trusted Publishing**: Automated OIDC release workflow in `.github/workflows/publish.yml`.
 
+[Unreleased]: https://github.com/AwAUI/AwA.Bloub/compare/v0.1.2...HEAD
 [0.1.2]: https://github.com/AwAUI/AwA.Bloub/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/AwAUI/AwA.Bloub/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/AwAUI/AwA.Bloub/releases/tag/v0.1.0

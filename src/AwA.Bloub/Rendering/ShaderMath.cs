@@ -97,37 +97,6 @@ internal sealed class BodySdfCache
         float bot = d01 + (d11 - d01) * fx;
         return top + (bot - top) * fy;
     }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
-    public float SampleWithGradient(float px, float py, out float gxOut, out float gyOut)
-    {
-        float gx = (px + Extent) * ScaleToGrid;
-        float gy = (py + Extent) * ScaleToGrid;
-        if (gx <= 1f || gx >= GridSize - 2 || gy <= 1f || gy >= GridSize - 2)
-        {
-            float r = MathF.Sqrt(px * px + py * py);
-            float inv = r > 1e-6f ? 1f / r : 1f;
-            gxOut = px * inv;
-            gyOut = py * inv;
-            return r - MaxRadius;
-        }
-        int x0 = (int)gx;
-        int y0 = (int)gy;
-        float fx = gx - x0;
-        float fy = gy - y0;
-        int i00 = y0 * GridSize + x0;
-        var s = _sdf;
-        float d00 = s[i00];
-        float d10 = s[i00 + 1];
-        float d01 = s[i00 + GridSize];
-        float d11 = s[i00 + GridSize + 1];
-
-        float top = d00 + (d10 - d00) * fx;
-        float bot = d01 + (d11 - d01) * fx;
-        gxOut = (d10 - d00) * (1f - fy) + (d11 - d01) * fy;
-        gyOut = (d01 - d00) * (1f - fx) + (d11 - d10) * fx;
-        return top + (bot - top) * fy;
-    }
 }
 
 internal static class ShaderMath
@@ -526,12 +495,13 @@ internal static class ShaderMath
         float renderScale = 1f,
         float qualityFactor = 1f,
         int desktopCap = 560,
-        int browserCap = 448)
+        int browserCap = 448,
+        int minimum = 48)
     {
         float dpr = Math.Clamp(float.IsFinite(renderScale) ? renderScale : 1f, 1f, 3f);
         float physSide = MathF.Min(width, height) * dpr;
         int cap = OperatingSystem.IsBrowser() ? browserCap : desktopCap;
         int px = (int)MathF.Ceiling(physSide * qualityFactor);
-        return Math.Clamp(px, 48, cap);
+        return Math.Clamp(px, minimum, cap);
     }
 }
