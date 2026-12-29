@@ -393,12 +393,12 @@ public sealed partial class BloubBot : Component, IBloubBotHandle
 
             case BloubMaterialId.Sticker:
                 _stickerRenderer ??= new StickerMaterialRenderer();
-                _stickerRenderer.Draw(dc, box, frame, scene.Colors, _sampler.Clock, _renderVersion, renderScale);
+                _stickerRenderer.Draw(dc, box, frame, scene, _sampler.Clock, _renderVersion, renderScale);
                 break;
 
             case BloubMaterialId.Matrix:
                 _matrixRenderer ??= new MatrixMaterialRenderer();
-                _matrixRenderer.Draw(dc, box, frame, scene.Colors, scene.Size, _renderVersion, renderScale);
+                _matrixRenderer.Draw(dc, box, frame, scene, _renderVersion, renderScale);
                 break;
 
             default:

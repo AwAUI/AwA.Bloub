@@ -161,6 +161,76 @@ public sealed class BloubComponentAndVisualTests
     }
 
     [Fact]
+    public void Plush_ReturningToOriginalScaleDoesNotDrawOldGuardHairs()
+    {
+        BloubMaterialError? error = null;
+        var bot = new BloubBot
+        {
+            Shape = BloubShapeId.Octopus,
+            Material = BloubMaterials.Plush(true),
+            Size = 280f,
+            Paused = true,
+            OnMaterialError = e => error = e,
+        };
+        using var h = CreateHarness(300f, 300f, bot);
+        using var original = h.RenderBitmap(Color.Transparent);
+
+        h.Pipeline.SetViewport(new Size(300f, 300f), 1.5f);
+        bot.Replay();
+        using var larger = h.RenderBitmap(Color.Transparent);
+        Assert.Equal(450, larger.Width);
+
+        h.Pipeline.SetViewport(new Size(300f, 300f), 1f);
+        bot.Replay();
+        using var restored = h.RenderBitmap(Color.Transparent);
+        Assert.Null(error);
+        Assert.Equal(original.Size, restored.Size);
+        for (int y = 0; y < original.Height; y++)
+        {
+            Assert.True(original.GetRow(y).SequenceEqual(restored.GetRow(y)), $"Unexpected guard hairs on row {y}.");
+        }
+    }
+
+    [Theory]
+    [InlineData(BloubMaterialId.Matrix)]
+    [InlineData(BloubMaterialId.Sticker)]
+    public void ShapeTransitions_LeaveTheSharedPresetUnchanged(BloubMaterialId material)
+    {
+        BloubMaterialError? error = null;
+        var bot = new BloubBot
+        {
+            Shape = BloubShapeId.Cloud,
+            Material = material,
+            Expression = BloubExpressionId.Curious,
+            Size = 128f,
+            OnMaterialError = e => error = e,
+        };
+        using var h = CreateHarness(144f, 144f, bot);
+        using var original = h.RenderBitmap(Color.Transparent);
+        var preset = bot.LastFrame!.Body.Radii;
+
+        bot.Shape = BloubShapeId.Ghost;
+        bot.StepSimulation(0);
+        for (int i = 0; i < 4; i++)
+        {
+            bot.StepSimulation(0.05);
+            using var intermediate = h.RenderBitmap(Color.Transparent);
+            Assert.NotSame(preset, bot.LastFrame!.Body.Radii);
+        }
+
+        // Interrupt the morph, then redraw the original pose from the shared grid.
+        bot.Shape = BloubShapeId.Cloud;
+        bot.Replay();
+        using var restored = h.RenderBitmap(Color.Transparent);
+        Assert.Null(error);
+        Assert.Same(preset, bot.LastFrame!.Body.Radii);
+        for (int y = 0; y < original.Height; y++)
+        {
+            Assert.True(original.GetRow(y).SequenceEqual(restored.GetRow(y)), $"Preset changed on row {y}.");
+        }
+    }
+
+    [Fact]
     public void FrameTimeBenchmark_AllMaterialsUnder60FpsBudget()
     {
         double MeasureMaterial(MaterialValue mat, BloubShapeId shape, float size, int warmup = 2, int frames = 15)

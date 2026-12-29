@@ -84,19 +84,12 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
     private const float IconHighlight = 0.64f;
     private const float MinStrokePx = 0.13f;
 
-    private readonly struct EyeBox(float minX, float maxX, float minY, float maxY)
-    {
-        public readonly float MinX = minX, MaxX = maxX, MinY = minY, MaxY = maxY;
-    }
-
     private readonly struct RowCtx
     {
         public readonly IntPtr BaseAddr;
         public readonly int RowBytes, BufSize, EyeCount;
         public readonly BodySdfCache Sdf;
-        public readonly int[] EyeCounts;
-        public readonly EyeBox[] EyeBounds;
-        public readonly float[][] EyePx, EyePy;
+        public readonly EyePath[] Eyes;
         public readonly Vector3 EmitColor, PeakVec, MetalBase, PanelBase, SitesBase, SideColor, IconBlend;
         public readonly float HalfSize, Pixel, Tx, Ty, Cos, Sin, InvScaleX, InvScaleY, Roll;
         public readonly float LocalPixel, Reach, OuterLimit, RimZone;
@@ -104,14 +97,14 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
 
         public RowCtx(
             IntPtr baseAddr, int rowBytes, int bufSize, int eyeCount, BodySdfCache sdf,
-            int[] eyeCounts, EyeBox[] eyeBounds, float[][] eyePx, float[][] eyePy,
+            EyePath[] eyes,
             Vector3 emitColor, Vector3 peakVec, Vector3 metalBase, Vector3 panelBase, Vector3 sitesBase, Vector3 sideColor, Vector3 iconBlend,
             float halfSize, float pixel, float tx, float ty, float cos, float sin, float invScaleX, float invScaleY, float roll,
             float localPixel, float reach, float outerLimit, float rimZone,
             float pitch, float invPitch, float gridY, float sampling, float detail, float eyeW, float eyeStrokeBias)
         {
             BaseAddr = baseAddr; RowBytes = rowBytes; BufSize = bufSize; EyeCount = eyeCount; Sdf = sdf;
-            EyeCounts = eyeCounts; EyeBounds = eyeBounds; EyePx = eyePx; EyePy = eyePy;
+            Eyes = eyes;
             EmitColor = emitColor; PeakVec = peakVec; MetalBase = metalBase; PanelBase = panelBase;
             SitesBase = sitesBase; SideColor = sideColor; IconBlend = iconBlend;
             HalfSize = halfSize; Pixel = pixel; Tx = tx; Ty = ty; Cos = cos; Sin = sin;
@@ -123,12 +116,10 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
     }
 
     private Bitmap? _bitmap;
+    private BodySdfCache? _transitionSdf;
     private int _bitmapSize;
     private long _lastRenderVersion = -1;
-    private readonly float[][] _eyePx = [new float[BloubConstants.MaxPathPoints], new float[BloubConstants.MaxPathPoints]];
-    private readonly float[][] _eyePy = [new float[BloubConstants.MaxPathPoints], new float[BloubConstants.MaxPathPoints]];
-    private readonly int[] _eyeCounts = new int[2];
-    private readonly EyeBox[] _eyeBounds = new EyeBox[2];
+    private readonly EyePath[] _eyes = [new(), new()];
 
     private static Vector3 ComputeEmission(Rgb color)
     {
@@ -275,16 +266,14 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
 
             for (int e = 0; e < c.EyeCount; e++)
             {
-                var eb = c.EyeBounds[e];
+                var eb = c.Eyes[e];
                 if (px < eb.MinX || px > eb.MaxX || py < eb.MinY || py > eb.MaxY) continue;
-                int n = c.EyeCounts[e];
-                if (n < 3) continue;
 
                 float uvx = ShaderMath.Fract(px * c.InvPitch + 0.5f) - 0.5f;
                 float uvy = ShaderMath.Fract(py * c.InvPitch + 0.5f) - 0.5f;
                 float ox = uvx * c.Pitch * c.Detail;
                 float oy = uvy * c.Pitch * c.Detail;
-                float eyeEdge = ShaderMath.DistanceToPath(c.EyePx[e], c.EyePy[e], n, px - ox, py - oy, out float enx, out float eny, step: 2);
+                float eyeEdge = eb.Distance(px - ox, py - oy, out float enx, out float eny);
                 float signEdge = eyeEdge < 0f ? -1f : (eyeEdge > 0f ? 1f : 0f);
                 float shell = MathF.Max(0f, eyeEdge + signEdge * (enx * ox + eny * oy));
                 float power = 1f - ShaderMath.SmoothStep(-c.EyeW, c.EyeW, eyeEdge - c.EyeStrokeBias);
@@ -310,7 +299,7 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
         }
     }
 
-    public void Draw(DrawingContext dc, Rect bounds, Frame frame, AvatarColors colors, double cssSize, long renderVersion, float renderScale = 1f)
+    public void Draw(DrawingContext dc, Rect bounds, Frame frame, AvatarScene scene, long renderVersion, float renderScale = 1f)
     {
         float drawSide = MathF.Min(bounds.Width, bounds.Height);
         if (drawSide <= 0.5f) return;
@@ -332,7 +321,9 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
             _bitmapSize = bufSize;
         }
 
-        var sdf = BodySdfCache.For(frame.Body.Radii);
+        var colors = scene.Colors;
+        double cssSize = scene.Size;
+        var sdf = BodySdfCache.ForFrame(frame.Body.Radii, scene.Shape.Radii, ref _transitionSdf);
         var tr = frame.Transform;
         float pixel = (float)(BloubConstants.ViewExtent / bufSize);
         float scaleX = (float)tr.ScaleX * BodyScale;
@@ -360,31 +351,13 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
         float eyePad = EyePadding + localPixel;
         for (int e = 0; e < eyeCount; e++)
         {
-            var pts = eyes[e].Points;
-            int n = Math.Min(pts.Count, BloubConstants.MaxPathPoints);
-            _eyeCounts[e] = n;
-            float minX = float.PositiveInfinity, maxX = float.NegativeInfinity;
-            float minY = float.PositiveInfinity, maxY = float.NegativeInfinity;
-            var pxArr = _eyePx[e];
-            var pyArr = _eyePy[e];
-            for (int i = 0; i < n; i++)
-            {
-                float x = (float)pts[i].X;
-                float y = (float)pts[i].Y;
-                pxArr[i] = x;
-                pyArr[i] = y;
-                if (x < minX) minX = x;
-                if (x > maxX) maxX = x;
-                if (y < minY) minY = y;
-                if (y > maxY) maxY = y;
-            }
-            _eyeBounds[e] = new EyeBox(minX - eyePad, maxX + eyePad, minY - eyePad, maxY + eyePad);
+            _eyes[e].Update(eyes[e].Points, eyePad);
         }
 
         Vector3 peakVec = new(MathF.Max(emitColor.X, MathF.Max(emitColor.Y, emitColor.Z)));
         var ctx = new RowCtx(
             _bitmap.Address, _bitmap.RowBytes, bufSize, eyeCount, sdf,
-            _eyeCounts, _eyeBounds, _eyePx, _eyePy,
+            _eyes,
             emitColor, peakVec, Metal + uColor * BezelTint, Graphite + uColor * GlassTint,
             new Vector3(LampBase) + uColor * LampTint, Graphite + uColor * Side,
             Vector3.Lerp(emitColor, peakVec, IconHighlight),
@@ -406,5 +379,6 @@ internal sealed unsafe class MatrixMaterialRenderer : IDisposable
     {
         _bitmap?.Dispose();
         _bitmap = null;
+        _transitionSdf = null;
     }
 }

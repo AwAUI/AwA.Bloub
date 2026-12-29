@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace AwA.Bloub;
 
@@ -69,7 +70,8 @@ internal static class ShapeProfiles
         var controls = CurvesAndPath.PathControls(path);
         int segments = (controls.Count - 1) / 3;
         int steps = Math.Max(MinStepsPerSegment, (int)Math.Ceiling(TargetSampleCount / (double)segments));
-        var points = CurvesAndPath.SampleCubics(controls, steps);
+        var points = new BloubPoint[segments * steps];
+        CurvesAndPath.SampleCubics(CollectionsMarshal.AsSpan(controls), steps, points);
         var radii = new double[BloubConstants.RadialSamples];
         var safeRadii = new double[BloubConstants.RadialSamples];
 

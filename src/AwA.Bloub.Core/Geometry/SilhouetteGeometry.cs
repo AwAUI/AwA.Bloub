@@ -46,12 +46,10 @@ internal static class CurvesAndPath
 {
     private const double SampleScale = 1e12;
 
-    public static BloubPoint[] SampleCubics(IReadOnlyList<BloubPoint> controls, int steps)
+    public static void SampleCubics(ReadOnlySpan<BloubPoint> controls, int steps, Span<BloubPoint> points)
     {
-        int segments = (controls.Count - 1) / 3;
-        var points = new BloubPoint[segments * steps];
         int outIndex = 0;
-        for (int i = 0; i < controls.Count - 1; i += 3)
+        for (int i = 0; i < controls.Length - 1; i += 3)
         {
             var start = controls[i];
             var first = controls[i + 1];
@@ -71,7 +69,6 @@ internal static class CurvesAndPath
                     a * start.Y + b * first.Y + c * second.Y + d * end.Y);
             }
         }
-        return points;
     }
 
     public static List<BloubPoint> PathControls(string path)

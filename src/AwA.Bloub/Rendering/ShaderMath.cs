@@ -7,9 +7,8 @@ using AwAUI.Graphics;
 namespace AwA.Bloub.Rendering;
 
 /// <summary>
-/// Precomputed 2D Signed Distance Field for an immutable 512-sample body silhouette.
-/// Built once per shape in ~1.5 ms (in parallel) and shared across all frames and avatars,
-/// turning 27-segment <c>EdgeDistance</c> searches into a single ~3 ns bilinear lookup.
+/// Signed distance grid for a 512-sample body silhouette. Stable shapes share an immutable
+/// grid. Intermediate shapes reuse a private grid for the duration of the transition.
 /// </summary>
 internal sealed class BodySdfCache
 {
@@ -21,38 +20,59 @@ internal sealed class BodySdfCache
 
     private static readonly ConditionalWeakTable<double[], BodySdfCache> s_cache = new();
 
-    private readonly float[] _sdf;
-    public readonly float MaxRadius;
+    private readonly float[] _sdf = new float[GridSize * GridSize];
+    private readonly float[] _radii = new float[BloubConstants.RadialSamples];
+    public float MaxRadius { get; private set; }
+
+    private BodySdfCache(double[] radii) => Build(radii);
+
+    public static BodySdfCache For(double[] radii)
+        => s_cache.GetValue(radii, static r => new BodySdfCache(r));
+
+    public static BodySdfCache ForFrame(double[] radii, double[] target, ref BodySdfCache? transition)
+    {
+        if (ReferenceEquals(radii, target))
+        {
+            transition = null;
+            return For(radii);
+        }
+
+        // At t=0 the frame can still refer to the previous preset.
+        if (s_cache.TryGetValue(radii, out var previous)) return previous;
+        if (transition is null) transition = new BodySdfCache(radii);
+        else transition.Build(radii);
+        return transition;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    private BodySdfCache(double[] radii)
+    private void Build(double[] radii)
     {
-        var radiiF = new float[radii.Length];
         float maxR = 0f;
         for (int i = 0; i < radii.Length; i++)
         {
             float r = (float)radii[i];
-            radiiF[i] = r;
+            _radii[i] = r;
             if (r > maxR) maxR = r;
         }
         MaxRadius = maxR;
 
-        var sdf = new float[GridSize * GridSize];
         ShaderMath.ParallelFor(0, GridSize, iy =>
         {
             float py = -Extent + iy * CellWorld;
             int rowOff = iy * GridSize;
-            for (int ix = 0; ix < GridSize; ix++)
+            if (!ShaderMath.UseVectorMath)
             {
-                float px = -Extent + ix * CellWorld;
-                sdf[rowOff + ix] = ShaderMath.EdgeDistance(radiiF, px, py);
+                for (int ix = 0; ix < GridSize; ix++)
+                    _sdf[rowOff + ix] = ShaderMath.EdgeDistance(_radii, -Extent + ix * CellWorld, py);
+                return;
+            }
+            for (int ix = 0; ix < GridSize; ix += 4)
+            {
+                var px = new Vector4(ix, ix + 1, ix + 2, ix + 3) * CellWorld - new Vector4(Extent);
+                ShaderMath.EdgeDistance(_radii, px, py).CopyTo(_sdf, rowOff + ix);
             }
         });
-        _sdf = sdf;
     }
-
-    public static BodySdfCache For(double[] radii)
-        => s_cache.GetValue(radii, static r => new BodySdfCache(r));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     public float Sample(float px, float py)
@@ -112,6 +132,9 @@ internal sealed class BodySdfCache
 
 internal static class ShaderMath
 {
+    // NetWasm lowers Vector4 directly. Avoid software-emulated SIMD in scalar .NET runtimes.
+    public static bool UseVectorMath => OperatingSystem.IsBrowser() || Vector.IsHardwareAccelerated;
+
     public const int SampleCount = BloubConstants.RadialSamples;
     public const int SampleMask = SampleCount - 1;
     public const float TauF = (float)BloubConstants.Tau;
@@ -282,6 +305,56 @@ internal static class ShaderMath
         return 1f - SmoothStep(-w, w, distance);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector4 Gather(float[] radii, int x, int y, int z, int w, int k)
+        => new(radii[(x + k) & SampleMask], radii[(y + k) & SampleMask],
+               radii[(z + k) & SampleMask], radii[(w + k) & SampleMask]);
+
+    // Four adjacent cells share the same angular step. Keep each cell's initial
+    // polar angle and use the same 27-segment projection as the scalar form.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static Vector4 EdgeDistance(float[] radii, Vector4 qx, float qy)
+    {
+        Vector4 index = new Vector4(
+            MathF.Atan2(qy, qx.X + AngleEpsilon), MathF.Atan2(qy, qx.Y + AngleEpsilon),
+            MathF.Atan2(qy, qx.Z + AngleEpsilon), MathF.Atan2(qy, qx.W + AngleEpsilon)) / StepF;
+        Vector4 mid = new(MathF.Floor(index.X), MathF.Floor(index.Y), MathF.Floor(index.Z), MathF.Floor(index.W));
+        int ix = (int)mid.X, iy = (int)mid.Y, iz = (int)mid.Z, iw = (int)mid.W;
+        Vector4 r = Vector4.SquareRoot(qx * qx + new Vector4(qy * qy));
+        Vector4 r0 = Gather(radii, ix, iy, iz, iw, 0);
+        Vector4 r1 = Gather(radii, ix, iy, iz, iw, 1);
+        Vector4 delta = r - (r0 + (r1 - r0) * (index - mid));
+        var active = Vector4.LessThanOrEqual(Vector4.Abs(delta), new Vector4(Band));
+        if (active == Vector4.Zero) return delta;
+
+        Vector4 phase = (mid - new Vector4(Span) - index) * StepF;
+        Vector4 ax = new(MathF.Cos(phase.X), MathF.Cos(phase.Y), MathF.Cos(phase.Z), MathF.Cos(phase.W));
+        Vector4 ay = new(MathF.Sin(phase.X), MathF.Sin(phase.Y), MathF.Sin(phase.Z), MathF.Sin(phase.W));
+        Vector4 rStart = Gather(radii, ix, iy, iz, iw, -Span);
+        Vector4 aX = ax * rStart - r;
+        Vector4 aY = ay * rStart;
+        Vector4 nearest = delta * delta;
+        for (int k = 1; k <= 2 * Span + 1; k++)
+        {
+            Vector4 nax = TurnCos * ax - TurnSin * ay;
+            ay = TurnSin * ax + TurnCos * ay;
+            ax = nax;
+            Vector4 rk = Gather(radii, ix, iy, iz, iw, k - Span);
+            Vector4 bX = ax * rk - r;
+            Vector4 bY = ay * rk;
+            Vector4 sx = bX - aX;
+            Vector4 sy = bY - aY;
+            Vector4 denom = Vector4.MaxNative(sx * sx + sy * sy, new Vector4(MinEdgeSquared));
+            Vector4 t = Vector4.ClampNative(-(aX * sx + aY * sy) / denom, Vector4.Zero, Vector4.One);
+            Vector4 ox = aX + sx * t;
+            Vector4 oy = aY + sy * t;
+            nearest = Vector4.MinNative(nearest, ox * ox + oy * oy);
+            aX = bX;
+            aY = bY;
+        }
+        return Vector4.ConditionalSelect(active, Vector4.CopySign(Vector4.SquareRoot(nearest), delta), delta);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     public static float EdgeDistance(float[] radii, float qx, float qy)
     {
@@ -431,12 +504,12 @@ internal static class ShaderMath
         dst[3] = ToByte(sa + da * invA);
     }
 
-    private static readonly bool s_singleThreaded = OperatingSystem.IsBrowser() || Environment.ProcessorCount <= 1;
+    public static readonly bool SingleThreaded = OperatingSystem.IsBrowser() || Environment.ProcessorCount <= 1;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void ParallelFor(int fromInclusive, int toExclusive, Action<int> body)
     {
-        if (s_singleThreaded || toExclusive - fromInclusive <= 1)
+        if (SingleThreaded || toExclusive - fromInclusive <= 1)
         {
             for (int i = fromInclusive; i < toExclusive; i++)
             {

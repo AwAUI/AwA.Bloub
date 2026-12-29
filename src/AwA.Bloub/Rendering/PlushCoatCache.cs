@@ -271,10 +271,10 @@ internal sealed class PlushCoatCache
         float dy = y1 - y0;
         float len2 = dx * dx + dy * dy;
         float maxW = MathF.Max(w0, w1) * 1.1f;
-        int minX = Math.Max(0, (int)MathF.Floor(MathF.Min(x0, x1) - maxW));
-        int maxX = Math.Min(size - 1, (int)MathF.Ceiling(MathF.Max(x0, x1) + maxW));
-        int minY = Math.Max(0, (int)MathF.Floor(MathF.Min(y0, y1) - maxW));
-        int maxY = Math.Min(size - 1, (int)MathF.Ceiling(MathF.Max(y0, y1) + maxW));
+        int minX = Math.Max(0, (int)MathF.Ceiling(MathF.Min(x0, x1) - maxW - 0.5f));
+        int maxX = Math.Min(size - 1, (int)MathF.Floor(MathF.Max(x0, x1) + maxW - 0.5f));
+        int minY = Math.Max(0, (int)MathF.Ceiling(MathF.Min(y0, y1) - maxW - 0.5f));
+        int maxY = Math.Min(size - 1, (int)MathF.Floor(MathF.Max(y0, y1) + maxW - 0.5f));
         float invLen2 = len2 > 1e-6f ? 1f / len2 : 0f;
 
         for (int iy = minY; iy <= maxY; iy++)
@@ -341,10 +341,14 @@ internal sealed class PlushCoatCache
         int x1 = x0 + 1;
         int y1 = y0 + 1;
 
-        if (x0 < 0) x0 = 0; else if (x0 >= size) x0 = size - 1;
-        if (x1 < 0) x1 = 0; else if (x1 >= size) x1 = size - 1;
-        if (y0 < 0) y0 = 0; else if (y0 >= size) y0 = size - 1;
-        if (y1 < 0) y1 = 0; else if (y1 >= size) y1 = size - 1;
+        // Only a half-texel strip at the boundary needs clamping.
+        if ((uint)x0 >= (uint)(size - 1) || (uint)y0 >= (uint)(size - 1))
+        {
+            x0 = Math.Max(0, x0);
+            x1 = Math.Min(size - 1, x1);
+            y0 = Math.Max(0, y0);
+            y1 = Math.Min(size - 1, y1);
+        }
 
         int r0 = y0 * size;
         int r1 = y1 * size;

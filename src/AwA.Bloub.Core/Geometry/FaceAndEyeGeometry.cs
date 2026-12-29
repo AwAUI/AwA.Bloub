@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 namespace AwA.Bloub;
 
@@ -126,26 +125,25 @@ internal static class EyeGeometry
     private static readonly double Quarter = (4.0 / 3.0) * Math.Tan(Math.PI / 8.0);
     private static readonly double Eighth = (4.0 / 3.0) * Math.Tan(Math.PI / 16.0);
 
-    private static List<BloubPoint> Ellipse(double rx, double ry)
+    private static void Ellipse(double rx, double ry, Span<BloubPoint> controls)
     {
         BloubPoint Anchor(double angle, double handle)
             => new(
                 rx * (Math.Sin(angle) + handle * Eighth * Math.Cos(angle)),
                 ry * (-Math.Cos(angle) + handle * Eighth * Math.Sin(angle)));
 
-        var controls = new List<BloubPoint>(25) { Anchor(0.0, 0.0) };
+        controls[0] = Anchor(0.0, 0.0);
         for (int i = 0; i < 8; i++)
         {
             double start = i * (Math.PI / 4.0);
             double end = start + Math.PI / 4.0;
-            controls.Add(Anchor(start, 1.0));
-            controls.Add(Anchor(end, -1.0));
-            controls.Add(Anchor(end, 0.0));
+            controls[3 * i + 1] = Anchor(start, 1.0);
+            controls[3 * i + 2] = Anchor(end, -1.0);
+            controls[3 * i + 3] = Anchor(end, 0.0);
         }
-        return controls;
     }
 
-    private static List<BloubPoint> EyeCurve(in EyeShape eye)
+    private static void EyeCurve(in EyeShape eye, Span<BloubPoint> controls)
     {
         double width = eye.Width;
         double height = eye.Height;
@@ -154,7 +152,8 @@ internal static class EyeGeometry
 
         if (Math.Abs(width - height) < RoundEpsilon || oval > EllipseThreshold)
         {
-            return Ellipse(width * 0.5, height * 0.5);
+            Ellipse(width * 0.5, height * 0.5, controls);
+            return;
         }
 
         bool vertical = height > width;
@@ -182,8 +181,8 @@ internal static class EyeGeometry
                 rise * 0.5 + tangent * sin - normal * cos);
 
         double cap = radius * Quarter;
-        var right = new BloubPoint[]
-        {
+        ReadOnlySpan<BloubPoint> right =
+        [
             new(0.0, -rise * 0.5 - radius),
             new(outer, -rise * 0.5 - radius),
             End(-outer, radius),
@@ -197,20 +196,18 @@ internal static class EyeGeometry
             End(-inner, -radius),
             new(inner, -rise * 0.5 + radius),
             new(0.0, -rise * 0.5 + radius),
-        };
+        ];
 
-        var combined = new List<BloubPoint>(right.Length * 2 - 1);
         for (int i = 0; i < right.Length; i++)
         {
             var pt = right[i];
-            combined.Add(vertical ? new BloubPoint(-pt.Y, pt.X * stretch) : new BloubPoint(pt.X * stretch, pt.Y));
+            controls[i] = vertical ? new BloubPoint(-pt.Y, pt.X * stretch) : new BloubPoint(pt.X * stretch, pt.Y);
         }
         for (int i = right.Length - 2; i >= 0; i--)
         {
             var pt = new BloubPoint(-right[i].X, right[i].Y);
-            combined.Add(vertical ? new BloubPoint(-pt.Y, pt.X * stretch) : new BloubPoint(pt.X * stretch, pt.Y));
+            controls[controls.Length - 1 - i] = vertical ? new BloubPoint(-pt.Y, pt.X * stretch) : new BloubPoint(pt.X * stretch, pt.Y);
         }
-        return combined;
     }
 
     private readonly struct OutlineCacheEntry
@@ -232,7 +229,8 @@ internal static class EyeGeometry
     [ThreadStatic]
     private static int t_cacheCursor;
 
-    public static BloubPoint[] EyeOutline(in EyeShape eye)
+    // The projection consumes this thread-local scratch span before asking for the next eye.
+    public static ReadOnlySpan<BloubPoint> EyeOutline(in EyeShape eye)
     {
         var cache = t_cache ??= new OutlineCacheEntry[2];
         for (int i = 0; i < 2; i++)
@@ -248,7 +246,11 @@ internal static class EyeGeometry
             }
         }
 
-        var points = CurvesAndPath.SampleCubics(EyeCurve(in eye), StepsPerSegment);
+        const int segments = 8;
+        Span<BloubPoint> controls = stackalloc BloubPoint[segments * 3 + 1];
+        EyeCurve(in eye, controls);
+        var points = cache[t_cacheCursor].Points ?? new BloubPoint[segments * StepsPerSegment];
+        CurvesAndPath.SampleCubics(controls, StepsPerSegment, points);
         cache[t_cacheCursor] = new OutlineCacheEntry(eye.Width, eye.Height, eye.Bend, eye.Oval, points);
         t_cacheCursor ^= 1;
         return points;
@@ -263,6 +265,21 @@ internal static class EyeProjection
     private const double TangentZ = 0.265;
     private const double MinGap = 0.18;
     private const double Inset = 1.0 - 1e-10;
+
+    private static double EyeLimit(FittedShape shape, double x, double y)
+    {
+        // Atan2 gives [-0.5, 0.5] turns. Add one turn to keep the index positive
+        // and wrap both fitted contours at the same power-of-two boundary.
+        const int count = BloubConstants.RadialSamples;
+        double position = (Math.Atan2(y, x) / BloubConstants.Tau + 1.0) * count;
+        int index = (int)position;
+        int i = index & (count - 1);
+        int j = (index + 1) & (count - 1);
+        double t = position - index;
+        return Math.Min(
+            BloubMath.Lerp(shape.SafeRadii[i], shape.SafeRadii[j], t),
+            BloubMath.Lerp(shape.Radii[i], shape.Radii[j], t));
+    }
 
     private readonly struct ProjectedEyeTemp
     {
@@ -349,8 +366,7 @@ internal static class EyeProjection
                 {
                     throw new ArgumentOutOfRangeException(nameof(face), "Eye coordinates must be finite.");
                 }
-                double angle = Math.Atan2(y, x);
-                double limit = Math.Min(SilhouetteGeometry.RadiusAt(shape.SafeRadii, angle), SilhouetteGeometry.RadiusAt(shape.Radii, angle));
+                double limit = EyeLimit(shape, x, y);
                 if (limit <= 0.0)
                 {
                     return [];
@@ -376,10 +392,13 @@ internal static class EyeProjection
             double x = (dx + ex) * size;
             double y = (shape.FaceY + dy + e.Y) * size;
             var m = e.Matrix;
-            var scaledPts = new BloubPoint[e.Points.Length];
+            // Project allocated these points for this eye and frame. Scale them in place
+            // after checking clearance for both eyes, before publishing the frame.
+            var scaledPts = e.Points;
             for (int i = 0; i < scaledPts.Length; i++)
             {
-                scaledPts[i] = new BloubPoint(x + size * e.Points[i].X, y + size * e.Points[i].Y);
+                var pt = scaledPts[i];
+                scaledPts[i] = new BloubPoint(x + size * pt.X, y + size * pt.Y);
             }
             result[side] = new RenderedEye(x, y, e.Width, e.Height, new Matrix2D(m.A * size, m.B * size, m.C * size, m.D * size), scaledPts);
         }

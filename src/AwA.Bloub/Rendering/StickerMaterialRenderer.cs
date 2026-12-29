@@ -155,6 +155,7 @@ internal sealed unsafe class StickerMaterialRenderer : IDisposable
     }
 
     private Bitmap? _bitmap;
+    private BodySdfCache? _transitionSdf;
     private int _bitmapSize;
     private long _lastRenderVersion = -1;
     private readonly Vector3[] _iriLut = new Vector3[IriLutSize];
@@ -426,7 +427,7 @@ internal sealed unsafe class StickerMaterialRenderer : IDisposable
         }
     }
 
-    public void Draw(DrawingContext dc, Rect bounds, Frame frame, AvatarColors colors, double clock, long renderVersion, float renderScale = 1f)
+    public void Draw(DrawingContext dc, Rect bounds, Frame frame, AvatarScene scene, double clock, long renderVersion, float renderScale = 1f)
     {
         float drawSide = MathF.Min(bounds.Width, bounds.Height);
         if (drawSide <= 0.5f) return;
@@ -449,10 +450,11 @@ internal sealed unsafe class StickerMaterialRenderer : IDisposable
             _bitmapSize = bufSize;
         }
 
+        var colors = scene.Colors;
         EnsureIridescenceLut(colors.Body);
 
         var radiiD = frame.Body.Radii;
-        var sdf = BodySdfCache.For(radiiD);
+        var sdf = BodySdfCache.ForFrame(radiiD, scene.Shape.Radii, ref _transitionSdf);
 
         float foldReach = 0f;
         for (int i = 0; i < radiiD.Length; i++)
@@ -549,5 +551,6 @@ internal sealed unsafe class StickerMaterialRenderer : IDisposable
     {
         _bitmap?.Dispose();
         _bitmap = null;
+        _transitionSdf = null;
     }
 }

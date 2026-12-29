@@ -175,6 +175,28 @@ public sealed class BloubCoreTests
     }
 
     [Fact]
+    public void EyeProjection_LaterSamplesDoNotMutatePublishedFrames()
+    {
+        var engine = BloubEngine.Create(new EngineOptions
+        {
+            State = BloubStateId.Speak,
+            Shape = BloubShapeId.Octopus,
+            Face = BloubExpressionId.Curious,
+        });
+        var first = engine.Sample(0.0, 128);
+        var left = first.Eyes[0].Points.ToArray();
+        var right = first.Eyes[1].Points.ToArray();
+        for (int i = 1; i <= 20; i++)
+        {
+            engine.SetFace(i % 2 == 0 ? BloubExpressionId.Surprise : BloubExpressionId.Smile, i * 0.5);
+            var next = engine.Sample(i * 0.5 + 0.4, 128 + i);
+            AssertValidFrame(next);
+        }
+        Assert.Equal(left, first.Eyes[0].Points);
+        Assert.Equal(right, first.Eyes[1].Points);
+    }
+
+    [Fact]
     public void OpticalSizingEnlargesEyesAtSmallCssSize()
     {
         var large = BloubExpressions.ExpressionAt(BloubExpressionId.Natural, BloubView.Center, 320);

@@ -100,6 +100,8 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
 
     private const int YBands = 8;
     private const int SegsPerStrand = 4;
+    // The lower half stores minY. An empty interval must have minY > maxY.
+    private const uint EmptyYBounds = 0x0000FFFFu;
 
     private struct GuardSeg
     {
@@ -248,8 +250,8 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
     private readonly struct FeltEyeCtx
     {
         public readonly IntPtr BaseAddr;
-        public readonly int RowBytes, BufSize, SMinX, SMaxX, Count;
-        public readonly float[] Epx, Epy;
+        public readonly int RowBytes, BufSize, SMinX, SMaxX;
+        public readonly EyePath Path;
         public readonly Vector3 Tint;
         public readonly float Pixel, HalfSize, Tx, Ty, Cos, Sin, InvSx, InvSy, Pad, Compact;
         public readonly float BMinX, BMaxX, BMinY, BMaxY, DpxDx, DpyDx, DpxDy, DpyDy;
@@ -257,7 +259,7 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
         public readonly float PoseX, PoseY, SeedX, SeedY, UvScaleX, UvScaleY, GrainDetail, MinDim;
 
         public FeltEyeCtx(
-            IntPtr baseAddr, int rowBytes, int bufSize, int sMinX, int sMaxX, int count, float[] epx, float[] epy,
+            IntPtr baseAddr, int rowBytes, int bufSize, int sMinX, int sMaxX, EyePath path,
             Vector3 tint, float pixel, float halfSize, float tx, float ty, float cos, float sin, float invSx, float invSy,
             float pad, float compact, float bMinX, float bMaxX, float bMinY, float bMaxY,
             float dpxDx, float dpyDx, float dpxDy, float dpyDy, float fb00, float fb01, float fb10, float fb11,
@@ -265,7 +267,7 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
             float uvScaleX, float uvScaleY, float grainDetail, float minDim)
         {
             BaseAddr = baseAddr; RowBytes = rowBytes; BufSize = bufSize; SMinX = sMinX; SMaxX = sMaxX;
-            Count = count; Epx = epx; Epy = epy; Tint = tint; Pixel = pixel; HalfSize = halfSize;
+            Path = path; Tint = tint; Pixel = pixel; HalfSize = halfSize;
             Tx = tx; Ty = ty; Cos = cos; Sin = sin; InvSx = invSx; InvSy = invSy; Pad = pad; Compact = compact;
             BMinX = bMinX; BMaxX = bMaxX; BMinY = bMinY; BMaxY = bMaxY;
             DpxDx = dpxDx; DpyDx = dpyDx; DpxDy = dpxDy; DpyDy = dpyDy;
@@ -283,9 +285,7 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
     private long _lastRenderVersion = -1;
     private GuardSeg[] _guardSegs = [];
     private uint[] _segYBounds = [];
-    private int _guardSegCount;
-    private readonly float[][] _eyePx = [new float[BloubConstants.MaxPathPoints], new float[BloubConstants.MaxPathPoints]];
-    private readonly float[][] _eyePy = [new float[BloubConstants.MaxPathPoints], new float[BloubConstants.MaxPathPoints]];
+    private readonly EyePath _eyePath = new();
 
     public void ResetBrush()
     {
@@ -484,7 +484,7 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
         float visible = ShaderMath.SmoothStep(0f, c.VisDenom, c.CountF - i);
         if (visible <= 0.002f)
         {
-            for (int k = 0; k < SegsPerStrand; k++) c.YBounds[segBase + k] = 0xFFFF0000u;
+            for (int k = 0; k < SegsPerStrand; k++) c.YBounds[segBase + k] = EmptyYBounds;
             return;
         }
 
@@ -592,11 +592,12 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
             Vector3 c0 = Vector3.Lerp(cRoot, cTip, t0);
             Vector3 c1 = Vector3.Lerp(cRoot, cTip, t1);
             float maxW = MathF.Max(wArr[k], wArr[k + 1]) * 1.1f;
-            int minY = Math.Max(0, (int)MathF.Floor(MathF.Min(pyArr[k], pyArr[k + 1]) - maxW));
-            int maxY = Math.Min(c.BufSize - 1, (int)MathF.Ceiling(MathF.Max(pyArr[k], pyArr[k + 1]) + maxW));
+            // Test only pixels whose centers (i + 0.5) fall within the padded strand.
+            int minY = Math.Max(0, (int)MathF.Ceiling(MathF.Min(pyArr[k], pyArr[k + 1]) - maxW - 0.5f));
+            int maxY = Math.Min(c.BufSize - 1, (int)MathF.Floor(MathF.Max(pyArr[k], pyArr[k + 1]) + maxW - 0.5f));
             if (minY > maxY)
             {
-                c.YBounds[segBase + k] = 0xFFFF0000u;
+                c.YBounds[segBase + k] = EmptyYBounds;
                 continue;
             }
             c.YBounds[segBase + k] = (uint)minY | ((uint)maxY << 16);
@@ -629,8 +630,8 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
             float dy = s.Y1 - s.Y0;
             float len2 = dx * dx + dy * dy;
             float maxW = MathF.Max(s.W0, s.W1) * 1.1f;
-            int minX = Math.Max(0, (int)MathF.Floor(MathF.Min(s.X0, s.X1) - maxW));
-            int maxX = Math.Min(bufSize - 1, (int)MathF.Ceiling(MathF.Max(s.X0, s.X1) + maxW));
+            int minX = Math.Max(0, (int)MathF.Ceiling(MathF.Min(s.X0, s.X1) - maxW - 0.5f));
+            int maxX = Math.Min(bufSize - 1, (int)MathF.Floor(MathF.Max(s.X0, s.X1) + maxW - 0.5f));
             if (minX > maxX) continue;
             float invLen2 = len2 > 1e-6f ? 1f / len2 : 0f;
 
@@ -704,7 +705,7 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
             float py = (-c.Sin * wx + c.Cos * wy) * c.InvSy;
             if (px < c.BMinX || px > c.BMaxX || py < c.BMinY || py > c.BMaxY) continue;
 
-            float edge = ShaderMath.DistanceToPath(c.Epx, c.Epy, c.Count, px, py, out float dirX, out float dirY, step: 2);
+            float edge = c.Path.Distance(px, py, out float dirX, out float dirY);
             if (edge > c.Pad) continue;
 
             float outX = edge < 0f ? -dirX : dirX;
@@ -781,7 +782,8 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
         if (drawSide <= 0.5f) return;
 
         int bufSize = ShaderMath.ResolveRenderSize(bounds.Width, bounds.Height, renderScale, qualityFactor: 1.0f, desktopCap: 480, browserCap: 360);
-        if (_bitmap is not null && !_bitmap.IsDisposed && _bitmapSize == bufSize && _lastRenderVersion == renderVersion && !contact.HasValue)
+        // Brush physics advances only when the animation clock advances, including while pressed.
+        if (_bitmap is not null && !_bitmap.IsDisposed && _bitmapSize == bufSize && _lastRenderVersion == renderVersion)
         {
             float cx0 = bounds.X + (bounds.Width - drawSide) * 0.5f;
             float cy0 = bounds.Y + (bounds.Height - drawSide) * 0.5f;
@@ -870,10 +872,11 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
                 int totalSegs = count * SegsPerStrand;
                 if (_guardSegs.Length < totalSegs)
                 {
-                    _guardSegs = new GuardSeg[totalSegs];
-                    _segYBounds = new uint[totalSegs];
+                    // Leave room for the small scale changes of breathing and speech.
+                    int capacity = Math.Min(PlushConstants.GuardCount * SegsPerStrand, totalSegs + totalSegs / 16);
+                    _guardSegs = new GuardSeg[capacity];
+                    _segYBounds = new uint[capacity];
                 }
-                _guardSegCount = totalSegs;
 
                 float minimum = (NapWidth * (float)BloubConstants.ViewExtent) / (GuardWidth * pixels);
                 float widthScale = MathF.Pow(MathF.Pow(LiveWidth, WidthPower) + MathF.Pow(minimum, WidthPower), 1f / WidthPower);
@@ -887,11 +890,11 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
                     optOcc, optBody, optSheen, optRim, optFiber, oneMinusCompact, hasContact);
                 ShaderMath.ParallelFor(0, count, i => EvalGuardStrand(i, in evalCtx));
 
-                int bandH = (bufSize + YBands - 1) / YBands;
+                int bands = ShaderMath.SingleThreaded ? 1 : YBands;
+                int bandH = (bufSize + bands - 1) / bands;
                 var segs = _guardSegs;
                 var yBounds = _segYBounds;
-                int total = _guardSegCount;
-                ShaderMath.ParallelFor(0, YBands, band => RasterizeGuardBand(band, bandH, bufSize, total, baseAddr, rowBytes, segs, yBounds));
+                ShaderMath.ParallelFor(0, bands, band => RasterizeGuardBand(band, bandH, bufSize, totalSegs, baseAddr, rowBytes, segs, yBounds));
             }
         }
 
@@ -932,25 +935,11 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
         {
             var eye = frame.Eyes[e];
             var pts = eye.Points;
-            int n = Math.Min(pts.Count, BloubConstants.MaxPathPoints);
-            if (n < 3) continue;
+            int n = _eyePath.Update(pts, pad);
+            if (n == 0) continue;
 
-            var epx = _eyePx[e];
-            var epy = _eyePy[e];
-            float bMinX = float.PositiveInfinity, bMaxX = float.NegativeInfinity;
-            float bMinY = float.PositiveInfinity, bMaxY = float.NegativeInfinity;
-            for (int i = 0; i < n; i++)
-            {
-                float x = (float)pts[i].X;
-                float y = (float)pts[i].Y;
-                epx[i] = x;
-                epy[i] = y;
-                if (x < bMinX) bMinX = x;
-                if (x > bMaxX) bMaxX = x;
-                if (y < bMinY) bMinY = y;
-                if (y > bMaxY) bMaxY = y;
-            }
-            bMinX -= pad; bMaxX += pad; bMinY -= pad; bMaxY += pad;
+            float bMinX = _eyePath.MinX, bMaxX = _eyePath.MaxX;
+            float bMinY = _eyePath.MinY, bMaxY = _eyePath.MaxY;
 
             int sMinX = bufSize, sMaxX = -1, sMinY = bufSize, sMaxY = -1;
             Span<(float X, float Y)> corners = [(bMinX, bMinY), (bMaxX, bMinY), (bMaxX, bMaxY), (bMinX, bMaxY)];
@@ -998,7 +987,7 @@ internal sealed unsafe class PlushMaterialRenderer : IDisposable
             float grainDetail = 1f - ShaderMath.SmoothStep(0.77f, 1.78f, MathF.Max(duvX, duvY));
 
             var eyeCtx = new FeltEyeCtx(
-                baseAddr, rowBytes, bufSize, sMinX, sMaxX, n, epx, epy, tint,
+                baseAddr, rowBytes, bufSize, sMinX, sMaxX, _eyePath, tint,
                 pixel, halfSize, tx, ty, cos, sin, invSx, invSy, pad, compact,
                 bMinX, bMaxX, bMinY, bMaxY, dpxDx, dpyDx, dpxDy, dpyDy,
                 fb00, fb01, fb10, fb11, arcX, arcY, arcZ, arcW,

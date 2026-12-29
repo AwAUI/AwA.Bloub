@@ -40,7 +40,7 @@ internal sealed class PlushProfile
     private static readonly float[] s_x = BuildTrig(true);
     private static readonly float[] s_y = BuildTrig(false);
 
-    private readonly float[] _samples = new float[N * 4];
+    private readonly Vector4[] _samples = new Vector4[N];
     private readonly double[] _surface = new double[N];
     private readonly double[] _scratch = new double[N];
     private double[]? _previous;
@@ -87,13 +87,10 @@ internal sealed class PlushProfile
                 double second = (right + left - 2.0 * r) / (Step * Step);
                 double speed2 = r * r + slope * slope;
                 double hollow = Math.Max(0.0, r * second - speed2 - slope * slope);
-                int k = i * 4;
-                _samples[k] = (float)radii[i];
-                _samples[k + 1] = (float)slope;
-                _samples[k + 2] = (float)r;
-                _samples[k + 3] = hollow > 0.0
+                float occlusion = hollow > 0.0
                     ? (float)(hollow / (hollow + HalfOcclusionCurvature * speed2 * Math.Sqrt(speed2)))
                     : 0f;
+                _samples[i] = new Vector4((float)radii[i], (float)slope, (float)r, occlusion);
             }
             _previous = radii;
         }
@@ -115,16 +112,16 @@ internal sealed class PlushProfile
         float index = ShaderMath.Fract(turn) * N;
         int i = (int)index;
         float f = index - i;
-        int ia = (i & Mask) * 4;
-        int ib = ((i + 1) & Mask) * 4;
-        var s = _samples;
-        float r0 = s[ia] + (s[ib] - s[ia]) * f;
-        float r1 = s[ia + 1] + (s[ib + 1] - s[ia + 1]) * f;
-        float r2 = s[ia + 2] + (s[ib + 2] - s[ia + 2]) * f;
-        float r3 = s[ia + 3] + (s[ib + 3] - s[ia + 3]) * f;
-        if (r0 < 1e-5f) r0 = 1e-5f;
-        if (r2 < 1e-5f) r2 = 1e-5f;
-        return new Vector4(r0, r1, r2, r3);
+        var a = _samples[i & Mask];
+        var b = _samples[(i + 1) & Mask];
+        var sample = ShaderMath.UseVectorMath ? a + (b - a) * f : new Vector4(
+            a.X + (b.X - a.X) * f,
+            a.Y + (b.Y - a.Y) * f,
+            a.Z + (b.Z - a.Z) * f,
+            a.W + (b.W - a.W) * f);
+        if (sample.X < 1e-5f) sample.X = 1e-5f;
+        if (sample.Z < 1e-5f) sample.Z = 1e-5f;
+        return sample;
     }
 }
 
