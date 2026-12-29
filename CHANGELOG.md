@@ -4,6 +4,17 @@ All notable changes to **AwA.Bloub** (`AwAUI.Bloub.Core` and `AwAUI.Bloub`) will
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-29
+
+### Fixed
+- Fixed a **Plush** rendering issue where fur strands from a previous frame could reappear after an avatar returned to its original scale.
+
+### Performance
+- **Plush** skips invisible strands and reuses fur buffers across small changes in size during breathing and speech. Single-threaded runtimes now scan the strands once per frame.
+- **Matrix** and **Sticker** reuse a private distance grid during shape transitions, avoiding a 256 KiB allocation on each subsequent transition frame. Avatars still share the grid for each preset shape.
+- **AwAUI.Bloub.Core** reduces temporary allocations when sampling eye outlines and projecting them onto the face. Previously sampled frames keep their own eye coordinates.
+- **Plush** and **Matrix** use SIMD to calculate eye contours on supported hardware. Shape transitions also use SIMD for distance calculations, with a scalar fallback.
+
 ## [0.1.1] - 2026-12-28
 
 ### Fixed
@@ -24,5 +35,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Browser / NetWasm Support**: Browser-safe sequential fallback (`ShaderMath.ParallelFor`) for single-threaded WebAssembly runtimes and standalone `AwA.Bloub.Playground.NetWasm` sample.
 - **NuGet Trusted Publishing**: Automated OIDC release workflow in `.github/workflows/publish.yml`.
 
+[0.1.2]: https://github.com/AwAUI/AwA.Bloub/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/AwAUI/AwA.Bloub/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/AwAUI/AwA.Bloub/releases/tag/v0.1.0
