@@ -6,15 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-29
+
 ### Added
-- The desktop and NetWasm playgrounds now share a responsive preview, material thumbnails, playback controls and all ten gestures. Select Auto, Left or Right for Shake, Glance and Peek.
+- The desktop playground and [browser playground](https://awaui.com/bloub) now share a responsive layout, material thumbnails, color controls, pause and replay, and all ten gestures. Choose Auto, Left or Right for Shake, Glance and Peek.
 - `BloubBot.HandleRef` exposes the mounted player across parent updates. `ActionInfo.Direction` describes how each gesture chooses a side.
 
 ### Fixed
 - **Matrix** uses the full eye contour and samples adjacent pixels for bezel lighting. Small previews render at their native pixel size.
-- Paused poses stay still across repaints. Disabling pointer tracking also stops the pointer from influencing gesture direction.
+- Paused poses stay still across repaints. Gestures triggered while paused or sleeping no longer play after the avatar resumes.
+- Automatic gesture direction respects the current avatar bounds and ignores touch input and disabled pointer tracking. Late frames no longer advance a gesture twice.
 - A failing custom gesture reports an error through `OnRenderStatus` and no longer stops other avatars on the same display clock.
 - The NetWasm playground uses the browser platform's editing shortcuts, including Command+A on macOS.
+- The playground's GitHub and X buttons open [AwAUI/AwA.Bloub](https://github.com/AwAUI/AwA.Bloub) and [@awauihub](https://x.com/awauihub).
 
 ## [0.1.2] - 2026-12-29
 
@@ -47,7 +51,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Browser / NetWasm Support**: Browser-safe sequential fallback (`ShaderMath.ParallelFor`) for single-threaded WebAssembly runtimes and standalone `AwA.Bloub.Playground.NetWasm` sample.
 - **NuGet Trusted Publishing**: Automated OIDC release workflow in `.github/workflows/publish.yml`.
 
-[Unreleased]: https://github.com/AwAUI/AwA.Bloub/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/AwAUI/AwA.Bloub/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/AwAUI/AwA.Bloub/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/AwAUI/AwA.Bloub/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/AwAUI/AwA.Bloub/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/AwAUI/AwA.Bloub/releases/tag/v0.1.0
